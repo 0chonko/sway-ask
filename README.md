@@ -6,6 +6,10 @@ A small AI chat panel for Sway. Slides in at the right edge of the focused
 monitor, near your active window. Press the same hotkey to close it.
 Bring your own OpenAI-compatible provider, local or hosted.
 
+![Sway Ask slides in on an empty desktop, sets a system prompt, answers a question, and closes.](docs/demo.gif)
+
+`Super+Shift+A` opens and closes the panel. Recorded in Sway with a local demo endpoint.
+
 ## Requirements
 
 - Sway, foot, jq, Bash, Python 3.11+
