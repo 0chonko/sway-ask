@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "${1:-}" in
+  --help|-h)
+    printf 'Usage: sway-ask\nToggle an AI chat panel on the focused Sway output.\n'
+    exit 0 ;;
+  --version)
+    printf 'sway-ask 0.1.0\n'
+    exit 0 ;;
+  '') ;;
+  *) printf 'Unknown argument: %s\n' "$1" >&2; exit 1 ;;
+esac
+
+for cmd in swaymsg jq foot python3; do
+  command -v "$cmd" >/dev/null || { printf 'Missing dependency: %s\n' "$cmd" >&2; exit 1; }
+done
+
+if swaymsg -t get_tree | jq -e '.. | objects | select(.app_id == "sway-ask")' >/dev/null; then
+  swaymsg '[app_id="sway-ask"] kill' >/dev/null
+  exit 0
+fi
+
+read -r ox oy ow oh < <(swaymsg -t get_outputs | jq -r '
+  .[] | select(.focused) | .rect | "\(.x) \(.y) \(.width) \(.height)"
+')
+read -r fy fh < <(swaymsg -t get_tree | jq -r '
+  (first(.. | objects | select(.focused and .type == "con"))
+    // {rect: {y: 0, height: 0}})
+  | .rect | "\(.y) \(.height)"
+')
+
+pw=520
+ph=$((oh * 40 / 100))
+(( pw > ow )) && pw=$ow
+(( ph < 240 )) && ph=240
+(( ph > oh )) && ph=$oh
+final_x=$((ox + ow - pw))
+final_y=$((oy + oh / 2 - ph / 2))
+(( fh > 0 )) && final_y=$((fy + fh / 2 - ph / 2))
+(( final_y < oy )) && final_y=$oy
+(( final_y + ph > oy + oh )) && final_y=$((oy + oh - ph))
+start_x=$((ox + ow))
+
+script_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+foot --app-id=sway-ask --title='Sway Ask' \
+  --window-size-pixels="${pw}x${ph}" \
+  python3 "$script_dir/sway-ask-chat" &
+
+ready=false
+for _ in {1..50}; do
+  if swaymsg -t get_tree | jq -e '.. | objects | select(.app_id == "sway-ask")' >/dev/null; then
+    ready=true
+    break
+  fi
+  sleep 0.02
+done
+if [[ "$ready" != true ]]; then
+  printf 'Chat window did not appear.\n' >&2
+  exit 1
+fi
+
+swaymsg "[app_id=\"sway-ask\"] floating enable, resize set ${pw} ${ph}, move absolute position ${start_x} ${final_y}" >/dev/null
+for i in {1..12}; do
+  x=$((start_x + (final_x - start_x) * i / 12))
+  swaymsg "[app_id=\"sway-ask\"] move absolute position ${x} ${final_y}" >/dev/null
+  sleep 0.012
+done
+swaymsg '[app_id="sway-ask"] focus' >/dev/null

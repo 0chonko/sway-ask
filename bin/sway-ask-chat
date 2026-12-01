@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+from pathlib import Path
+import readline
+import sys
+import tomllib
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+
+def load_config():
+    path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    path /= "sway-ask/config.toml"
+    with path.open("rb") as f:
+        config = tomllib.load(f)
+    for key in ("base_url", "model"):
+        if not isinstance(config.get(key), str) or not config[key].strip():
+            raise ValueError(f"Set {key} in {path}")
+    url = urlsplit(config["base_url"])
+    if url.scheme not in ("http", "https") or not url.netloc:
+        raise ValueError("base_url must be an http(s) URL")
+    for key in ("provider", "system_prompt"):
+        if key in config and not isinstance(config[key], str):
+            raise ValueError(f"{key} must be a string")
+    return config
+
+
+def request_reply(config, messages):
+    headers = {"Content-Type": "application/json"}
+    key = os.environ.get("SWAY_ASK_API_KEY")
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    request = Request(
+        config["base_url"].rstrip("/") + "/chat/completions",
+        data=json.dumps({"model": config["model"], "messages": messages}).encode(),
+        headers=headers,
+    )
+    with urlopen(request, timeout=180) as response:
+        data = json.load(response)
+    try:
+        answer = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        raise ValueError("Provider returned no text reply") from None
+    if not isinstance(answer, str) or not answer.strip():
+        raise ValueError("Provider returned no text reply")
+    return answer
+
+
+def handle_command(line, system_prompt):
+    command, _, value = line.partition(" ")
+    value = value.strip()
+    if command != "/system-prompt":
+        print("Unknown command. Use /system-prompt [text | --clear].")
+        return system_prompt
+    if not value:
+        print(f"System prompt: {system_prompt or '(none)'}")
+        return system_prompt
+    system_prompt = "" if value == "--clear" else value
+    print(f"System prompt: {system_prompt or '(none)'}")
+    return system_prompt
+
+
+def chat(config):
+    provider = config.get("provider") or urlsplit(config["base_url"]).netloc
+    print(f"Sway Ask · {provider} / {config['model']}")
+    print("/system-prompt [text | --clear] · empty line or Ctrl+D to exit")
+    system_prompt = config.get("system_prompt", "")
+    history = []
+    while True:
+        try:
+            line = input("\nyou> ").strip()
+        except EOFError:
+            print()
+            break
+        if not line:
+            break
+        if line.startswith("/"):
+            system_prompt = handle_command(line, system_prompt)
+            continue
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.extend(history)
+        messages.append({"role": "user", "content": line})
+        try:
+            answer = request_reply(config, messages)
+        except (HTTPError, URLError, OSError, ValueError) as error:
+            print(f"Request failed: {error}")
+            continue
+        history.extend([
+            {"role": "user", "content": line},
+            {"role": "assistant", "content": answer},
+        ])
+        print(f"\n{answer}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Chat with your configured AI provider.")
+    parser.add_argument("--version", action="version", version="sway-ask 0.1.0")
+    parser.parse_args()
+    try:
+        config = load_config()
+    except (OSError, ValueError) as error:
+        print(f"Configuration error: {error}", file=sys.stderr)
+        if sys.stdin.isatty():
+            input("Press Enter to close.")
+        return 1
+    try:
+        chat(config)
+    except KeyboardInterrupt:
+        print()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
