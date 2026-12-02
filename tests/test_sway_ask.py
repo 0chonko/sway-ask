@@ -1,4 +1,5 @@
 import contextlib
+from http.client import IncompleteRead
 import importlib.machinery
 import importlib.util
 import io
@@ -122,13 +123,14 @@ class ChatTests(unittest.TestCase):
         request.assert_not_called()
 
     def test_failure_does_not_pollute_history(self):
-        output, request = self.run_chat(
-            ["Failed question", "Retry", ""], [URLError("offline"), "OK"])
-        self.assertIn("Request failed", output)
-        self.assertEqual(request.call_args_list[1].args[1], [
-            {"role": "system", "content": "Be concise."},
-            {"role": "user", "content": "Retry"},
-        ])
+        for error in (URLError("offline"), IncompleteRead(b"partial", 1)):
+            with self.subTest(error=error):
+                output, request = self.run_chat(["Failed question", "Retry", ""], [error, "OK"])
+                self.assertIn("Request failed", output)
+                self.assertEqual(request.call_args_list[1].args[1], [
+                    {"role": "system", "content": "Be concise."},
+                    {"role": "user", "content": "Retry"},
+                ])
 
     def test_host_label_when_provider_omitted(self):
         del self.config["provider"]
@@ -207,6 +209,10 @@ class ChatTests(unittest.TestCase):
                     (path / "config.toml").write_text(f'base_url = "{url}"\nmodel = "x"')
                     with self.subTest(url=url), self.assertRaises(ValueError):
                         chat.load_profiles()
+
+    def test_empty_xdg_config_home_uses_default(self):
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}):
+            self.assertEqual(chat.config_dir(), Path.home() / ".config/sway-ask")
 
     def test_auth_stays_with_its_endpoint(self):
         config = {**self.config, "api_key": "saved", "key_base_url": "https://example.test/v1"}
@@ -340,6 +346,25 @@ class InstallerTests(unittest.TestCase):
             subprocess.run(command, cwd=home, env=env, capture_output=True, check=True)
             self.assertEqual(config.read_text(), "# custom config\n")
 
+    def test_stdin_install_defaults_to_main(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            with tarfile.open(home / "source.tar.gz", "w:gz") as archive:
+                for path in ("bin/sway-ask", "bin/sway-ask-chat"):
+                    archive.add(ROOT / path, arcname=f"sway-ask-main/{path}")
+            curl = home / "curl"
+            curl.write_text(
+                '#!/bin/sh\n'
+                'test "$2" = "https://github.com/0chonko/sway-ask/archive/main.tar.gz" || exit 1\n'
+                'cat "$HOME/source.tar.gz"\n'
+            )
+            curl.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if key != "SWAY_ASK_REF"}
+            env.update(HOME=directory, PATH=f"{home}:{os.environ['PATH']}")
+            subprocess.run(["bash"], input=(ROOT / "install.sh").read_bytes(),
+                           cwd=home, env=env, capture_output=True, check=True)
+            self.assertTrue((home / ".local/bin/sway-ask-chat").is_file())
+
     def test_stdin_install_downloads_selected_ref(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
@@ -354,15 +379,11 @@ class InstallerTests(unittest.TestCase):
             )
             curl.chmod(0o755)
             env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": str(home / "config"),
-                   "PATH": f"{home}:{os.environ['PATH']}"}
-            env.pop("SWAY_ASK_REF", None)
-            for ref in ("v0.1.0", "test-ref"):
-                with self.subTest(ref=ref):
-                    if ref == "test-ref":
-                        env["SWAY_ASK_REF"] = ref
-                    subprocess.run(["bash"], input=(ROOT / "install.sh").read_bytes(),
-                                   cwd=home, env={**env, "EXPECTED_REF": ref}, capture_output=True, check=True)
-                    self.assertTrue((home / ".local/bin/sway-ask").is_file())
+                   "PATH": f"{home}:{os.environ['PATH']}", "SWAY_ASK_REF": "test-ref",
+                   "EXPECTED_REF": "test-ref"}
+            subprocess.run(["bash"], input=(ROOT / "install.sh").read_bytes(),
+                           cwd=home, env=env, capture_output=True, check=True)
+            self.assertTrue((home / ".local/bin/sway-ask").is_file())
             self.assertFalse((home / "config/sway-ask/config.toml").exists())
 
 

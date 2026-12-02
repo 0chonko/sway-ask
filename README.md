@@ -30,13 +30,31 @@ You'll need Sway, Hyprland, or Plasma Wayland, plus foot, Bash, `flock`, Python 
 `prompt_toolkit` 3.x ([dependency notes](#requirements)).
 
 ```bash
+curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/main/install.sh | bash
+```
+
+One command, no `sudo`. It downloads the latest source, installs `sway-ask`,
+`sway-ask-chat`, and the KWin helper to `~/.local/bin`, and prints the Sway
+rules to paste. It never edits your desktop config or touches provider settings.
+
+<details>
+<summary>Pin a version or install from a checkout</summary>
+
+Set `SWAY_ASK_REF` to a branch, tag, or commit to pin the download:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/main/install.sh | SWAY_ASK_REF=<branch|tag|commit> bash
+```
+
+Already have the source? Install from it:
+
+```bash
 git clone https://github.com/0chonko/sway-ask.git
 cd sway-ask
 bash install.sh
 ```
 
-Already cloned? Just run `bash install.sh`. No `sudo` needed: it installs to
-`~/.local/bin` without editing your desktop config or replacing provider settings.
+</details>
 
 ### 2. Bind the hotkey
 
@@ -76,7 +94,8 @@ unchanged: it hides the panel until the slide-in starts.
 
 Press <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> if `$mod` is Super.
 Select a provider with the arrow keys and Enter, confirm its endpoint, and
-enter a model ID and API key if needed. Try
+enter a model ID. Enter an API key if the endpoint requires one, then press
+Enter at the reasoning prompt to use the default. Try
 `Undo my last unpushed commit but keep changes staged?`
 
 ## Make it yours
@@ -156,9 +175,10 @@ Failed requests don't enter the conversation history.
 
 ## Privacy and limits
 
-Only typed messages, the system prompt, and the current conversation are sent
-to the configured endpoint. No clipboard access, selected-text capture, command
-execution, or on-disk conversation history. Replies are not copied automatically.
+Chat requests send the model ID, the current conversation (including any system
+prompt), any configured reasoning options, and an API key if set. No clipboard
+access, selected-text capture, command execution, or on-disk conversation history.
+Replies are not copied automatically.
 Chat closes and history resets when you toggle the panel off.
 
 Remote endpoints require HTTPS. Plain HTTP is allowed only on loopback.
@@ -166,9 +186,8 @@ API keys can be saved in the owner-only profile file or supplied via the
 environment as described above. Don't share that file or commit secrets.
 The configured provider's data policies still apply.
 
-Version 0.1.0 uses non-streaming requests with a 180-second network timeout.
-It requires text responses from `/chat/completions`; provider-specific model
-options and agent/tool calls are not supported.
+Chat uses non-streaming requests with a 180-second network timeout and requires
+text responses from `/chat/completions`. Agent and tool calls are not supported.
 
 ## Uninstall
 
@@ -178,10 +197,16 @@ Sway config lines you added above and run `swaymsg reload`. If you also want
 to remove saved profiles and any legacy credentials, delete the `sway-ask`
 directory under `${XDG_CONFIG_HOME:-$HOME/.config}`.
 
-## Development
+## Contributing
 
-See [development notes](docs/development.md) for internals, troubleshooting,
-test commands, and how to regenerate the demos.
+[Bug reports](https://github.com/0chonko/sway-ask/issues) and pull requests
+are welcome. For bugs, include your distro,
+Sway and foot versions, and steps to reproduce. Remove API keys and private
+conversation text from any logs or screenshots you share.
+
+Before opening a pull request, run the standard test suite from the
+[development notes](docs/development.md). For launcher or placement changes,
+run the headless Sway tests too.
 
 ## License
 
