@@ -67,7 +67,8 @@ bash install.sh
 
 ### 2. Bind the hotkey
 
-`Super+O` is unused by default on Sway, Hyprland, and Plasma Wayland.
+Skip this step if you installed with `--bind`. `Super+O` is unused by default on
+Sway, Hyprland, and Plasma Wayland.
 
 On **Hyprland** (tested on 0.57), install `jq` and add this to your Lua config:
 
@@ -80,10 +81,8 @@ On **Plasma Wayland**, install the Python `dbus` and GObject bindings for `pytho
 Shortcuts, add a command for `~/.local/bin/sway-ask` using its absolute path and
 bind it to <kbd>Meta</kbd>+<kbd>O</kbd>.
 
-On **Sway**, install `jq` and configure the binding below.
-
-Add this to `~/.config/sway/config` (or the Sway config you use), then run
-`swaymsg reload`:
+On **Sway**, install `jq`, add this to `~/.config/sway/config` (or the Sway
+config you use), and run `swaymsg reload`:
 
 ```text
 for_window [app_id="sway-ask"] floating enable, border pixel 2, move scratchpad
@@ -94,17 +93,16 @@ bindsym $mod+o exec $HOME/.local/bin/sway-ask
 <summary>Use a different shortcut</summary>
 
 The shortcut is set in your desktop config, not in Sway Ask's settings.
-Change `$mod+o` (or `SUPER + O` / `Meta+O`) to any unused shortcut, for example `$mod+F12`. `$mod`
-is the modifier defined in your Sway config (often the Super key). If you
-already have a Sway Ask binding, edit it in place. Save and run `swaymsg reload`.
-The same shortcut opens and closes the panel. Keep the `for_window` rule
-unchanged: it hides the panel until the slide-in starts.
+Change `$mod+o`, `SUPER + O`, or `Meta+O` to any unused shortcut, for example
+`$mod+F12`. The same shortcut opens and closes the panel. On Sway, `$mod` is
+usually Super; keep the `for_window` rule unchanged (it hides the panel until
+the slide-in starts) and run `swaymsg reload`.
 
 </details>
 
 ### 3. Ask something
 
-Press <kbd>Super</kbd>+<kbd>O</kbd> if `$mod` is Super.
+Press <kbd>Super</kbd>+<kbd>O</kbd>.
 Select a provider with the arrow keys and Enter, confirm its endpoint, and
 enter a model ID. Enter an API key if the endpoint requires one, then press
 Enter at the reasoning prompt to use the default. Try
@@ -162,8 +160,8 @@ Use Tab instead to insert it without running it. Escape dismisses the dropdown.
 - `/system-prompt --clear` removes the saved instructions.
 - `/reasoning` toggles reasoning; `/reasoning on` and `/reasoning off` set it explicitly.
 - `/connect` opens a profile dropdown. Type to filter, use Up/Down to highlight,
-  and press Enter to select. `/connect SAIA` switches directly to SAIA if saved.
-- `/connect --add Ollama` adds a profile without overwriting SAIA. `/connect --edit [name]`
+  and press Enter to select. `/connect OpenRouter` switches directly to OpenRouter if saved.
+- `/connect --add Ollama` adds a profile without overwriting OpenRouter. `/connect --edit [name]`
   edits a saved profile, defaulting to the current one. Leave the key blank to
   keep it for the same endpoint, or enter `--clear` to remove it.
 - `/model` lists models from the current provider when available. Choose a number
@@ -195,7 +193,7 @@ Chat closes and history resets when you toggle the panel off.
 
 Remote endpoints require HTTPS. Plain HTTP is allowed only on loopback.
 API keys can be saved in the owner-only profile file or supplied via the
-environment as described above. Don't share that file or commit secrets.
+environment as described in [provider configuration](docs/providers.md). Don't share that file or commit secrets.
 The configured provider's data policies still apply.
 
 Chat uses non-streaming requests with a 180-second network timeout and requires
@@ -229,12 +227,12 @@ rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/sway-ask"
 
 [Bug reports](https://github.com/0chonko/sway-ask/issues) and pull requests
 are welcome. For bugs, include your distro,
-Sway and foot versions, and steps to reproduce. Remove API keys and private
+compositor (Sway, Hyprland, or Plasma) and foot versions, and steps to reproduce. Remove API keys and private
 conversation text from any logs or screenshots you share.
 
 Before opening a pull request, run the standard test suite from the
 [development notes](docs/development.md). For launcher or placement changes,
-run the headless Sway tests too.
+run the desktop UI tests too.
 
 ## License
 

@@ -65,8 +65,7 @@ int main(int argc, char **argv)
         if (!file || fwrite(text, 1, size, file) != size || fflush(file))
             return 1;
         zwp_virtual_keyboard_v1_keymap(keyboard, 1, fileno(file), size);
-        mods = (1u << xkb_keymap_mod_get_index(map, XKB_MOD_NAME_LOGO)) |
-               (1u << xkb_keymap_mod_get_index(map, XKB_MOD_NAME_SHIFT));
+        mods = 1u << xkb_keymap_mod_get_index(map, XKB_MOD_NAME_LOGO);
         fclose(file);
         free(text);
         xkb_keymap_unref(map);
@@ -82,10 +81,8 @@ int main(int argc, char **argv)
         if (keyboard)
             zwp_virtual_keyboard_v1_modifiers(keyboard, mods, 0, 0, 0);
         key(KEY_LEFTMETA, 1);
-        key(KEY_LEFTSHIFT, 1);
-        key(KEY_A, 1);
-        key(KEY_A, 0);
-        key(KEY_LEFTSHIFT, 0);
+        key(KEY_O, 1);
+        key(KEY_O, 0);
         key(KEY_LEFTMETA, 0);
         if (keyboard)
             zwp_virtual_keyboard_v1_modifiers(keyboard, 0, 0, 0, 0);

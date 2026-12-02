@@ -63,7 +63,7 @@ class PanelTest(unittest.TestCase):
             raise AssertionError(f"{error}; detected windows: {windows}") from None
 
     def launch(self):
-        self.run_command("wtype", "-M", "logo", "-M", "shift", "-k", "a")
+        self.run_command("wtype", "-M", "logo", "-k", "o")
 
     def stop(self, sway):
         if sway.poll() is None:

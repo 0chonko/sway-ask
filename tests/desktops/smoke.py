@@ -77,7 +77,7 @@ def keys(action):
     if desktop != "sway":
         command("lab-keys", action)
     elif action == "hotkey":
-        command("wtype", "-M", "logo", "-M", "shift", "-k", "a")
+        command("wtype", "-M", "logo", "-k", "o")
     else:
         command("wtype", "-s", "150", "hello", "-k", "Return")
 
