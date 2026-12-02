@@ -1,0 +1,51 @@
+# Request-body presets for Chat Completions endpoints. Reference only:
+# Sway Ask does not load this file. Support depends on the model and endpoint.
+# Native Responses, Anthropic Messages, Gemini, and Bedrock payloads are not
+# interchangeable with Chat Completions. Models with no off setting cannot use
+# a two-way preset.
+
+[openrouter]
+enable = { reasoning = { enabled = true } }
+disable = { reasoning = { enabled = false } }
+
+[deepseek]
+enable = { thinking = { type = "enabled" } }
+disable = { thinking = { type = "disabled" } }
+
+[vllm]
+enable = { chat_template_kwargs = { enable_thinking = true } }
+disable = { chat_template_kwargs = { enable_thinking = false } }
+
+[dashscope]
+enable = { enable_thinking = true }
+disable = { enable_thinking = false }
+
+# Only for models that accept both "low" and "none".
+[openai]
+enable = { reasoning_effort = "low" }
+disable = { reasoning_effort = "none" }
+
+# https://docs.together.ai/docs/inference/chat/reasoning
+[together]
+enable = { reasoning = { enabled = true } }
+disable = { reasoning = { enabled = false } }
+
+# Qwen 3.8 27B: https://console.groq.com/docs/reasoning
+[groq_qwen_3_8_27b]
+enable = { reasoning_effort = "low" }
+disable = { reasoning_effort = "none" }
+
+# Pick only for Fireworks models whose docs list both values.
+# https://docs.fireworks.ai/api-reference/post-chatcompletions
+[fireworks]
+enable = { reasoning_effort = "high" }
+disable = { reasoning_effort = "none" }
+
+# Grok 4.3 only; other Grok models may not allow disabling reasoning.
+# https://docs.x.ai/developers/model-capabilities/text/reasoning
+[xai_grok_4_3]
+enable = { reasoning_effort = "low" }
+disable = { reasoning_effort = "none" }
+
+# SAIA: no documented toggle found in the public API guide.
+# https://docs.hpc.gwdg.de/services/ai-services/saia/index.html

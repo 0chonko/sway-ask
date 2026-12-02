@@ -1,4 +1,6 @@
 __pycache__/
 *.pyc
 .env
+credentials.json
+profiles.json
 /sway-test-artifacts/

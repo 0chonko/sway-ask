@@ -6,12 +6,21 @@ import threading
 
 
 @contextmanager
-def chat_stub(reply, *, fail_first=False):
+def chat_stub(reply, *, fail_first=False, models=()):
     requests = Queue()
     body = json.dumps({"choices": [{"message": {"content": reply}}]}).encode()
 
     class Handler(BaseHTTPRequestHandler):
         reject_next = fail_first
+
+        def do_GET(self):
+            if self.path != "/v1/models" or not models:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"data": [{"id": model} for model in models]}).encode())
 
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))

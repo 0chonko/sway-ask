@@ -179,6 +179,36 @@ class PanelTest(unittest.TestCase):
             self.assert_request(requests, [{"role": "system", "content": "Selected from the menu"},
                                            {"role": "user", "content": "Hello"}])
 
+    def test_reasoning_toggle(self):
+        reasoning_model = "deepseek-v4.1-flash-1017"
+        with self.session() as requests:
+            config = Path(self.env["XDG_CONFIG_HOME"]) / "sway-ask/config.toml"
+            config.write_text(config.read_text().replace('model = "ui-test"', f'model = "{reasoning_model}"')
+                              + 'reasoning_control = "chat_template_kwargs"\n')
+            self.open_primary()
+            for enabled in (True, False):
+                self.type_line(f"/reasoning {'on' if enabled else 'off'}")
+                self.type_line("Hello")
+                endpoint, payload = requests.get(timeout=5)
+                self.assertEqual(endpoint, "/v1/chat/completions")
+                self.assertEqual(payload["model"], reasoning_model)
+                self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": enabled})
+                self.assertEqual(payload["messages"][-1], {"role": "user", "content": "Hello"})
+            for model in ("llama3.1:8b", reasoning_model):
+                self.type_line(f"/model {model}")
+                if model == reasoning_model:
+                    self.type_line("Before toggling")
+                    _, payload = requests.get(timeout=5)
+                    self.assertEqual(payload.get("chat_template_kwargs"), {"enable_thinking": False})
+                self.type_line("/reasoning on")
+                self.type_line("After switching")
+                _, payload = requests.get(timeout=5)
+                self.assertEqual(payload["model"], model)
+                if model == reasoning_model:
+                    self.assertEqual(payload.get("chat_template_kwargs"), {"enable_thinking": True})
+                else:
+                    self.assertNotIn("chat_template_kwargs", payload)
+
     def assert_request(self, requests, messages):
         self.assertEqual(requests.get(timeout=5),
                          ("/v1/chat/completions", {"model": "ui-test", "messages": messages}))

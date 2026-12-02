@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -20,27 +21,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class TerminalTest(unittest.TestCase):
     @contextmanager
-    def terminal(self, port, reasoning=None):
+    def terminal(self, port, reasoning=None, *, malformed=False, model="test"):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             (home / "sway-ask").mkdir()
-            config = f'base_url = "http://127.0.0.1:{port}/v1"\nmodel = "test"\nprovider = "Stub"\n'
+            config = f'base_url = "http://127.0.0.1:{port}/v1"\nmodel = "{model}"\nprovider = "Stub"\n'
             if reasoning:
                 config += f'reasoning_control = "{reasoning}"\n'
             if port is not None:
                 (home / "sway-ask/config.toml").write_text(config)
+            if malformed:
+                (home / "sway-ask/config.toml").write_text("broken = [")
             master, slave = pty.openpty()
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
             try:
                 env = {**os.environ, "XDG_CONFIG_HOME": directory, "PROMPT_TOOLKIT_NO_CPR": "0",
                        "TERM": "xterm", "PATH": directory, "SWAY_ASK_API_KEY": "",
                        "no_proxy": "127.0.0.1"}
-                process = subprocess.Popen([sys.executable, ROOT / "bin/sway-ask-chat"],
+                args = ["--setup"] if malformed else []
+                process = subprocess.Popen([sys.executable, ROOT / "bin/sway-ask-chat", *args],
                                            stdin=slave, stdout=slave, stderr=slave, env=env)
                 self.tty, self.pending = master, b""
                 try:
                     if port is not None:
-                        self.expect("Stub / test")
+                        self.expect(f"Stub / {model}")
                         self.expect("Ask ›")
                         self.expect("Ctrl+D Close")
                     yield home / "sway-ask"
@@ -70,23 +74,38 @@ class TerminalTest(unittest.TestCase):
         self.expect("Ask ›")
 
     def test_first_launch_setup(self):
-        with self.terminal(None) as directory:
-            self.expect("https://api.openai.com/v1")
-            os.write(self.tty, b"\n")
-            self.expect("Base URL")
-            os.write(self.tty, b"\n")
-            self.expect("Model ID")
-            os.write(self.tty, b"example-model\n")
-            self.expect("API key")
-            os.write(self.tty, b"test-secret\n")
-            self.expect("OpenAI / example-model")
-            self.assertNotIn("test-secret", (directory / "config.toml").read_text())
-            self.assertEqual((directory / "credentials.json").stat().st_mode & 0o777, 0o600)
+        for malformed in (False, True):
+            with self.subTest(malformed=malformed), self.terminal(None, malformed=malformed) as directory:
+                if malformed:
+                    self.expect("Invalid config.toml")
+                self.expect("https://api.openai.com/v1")
+                os.write(self.tty, b"\n")
+                self.expect("Base URL")
+                os.write(self.tty, b"\n")
+                self.expect("Model ID")
+                os.write(self.tty, b"example-model\n")
+                self.expect("API key")
+                os.write(self.tty, b"test-secret")
+                self.expect("› ********")
+                os.write(self.tty, b"\n")
+                self.expect("Reasoning control")
+                os.write(self.tty, b"reasoning_effort\n")
+                self.expect("OpenAI / example-model")
+                path = directory / "profiles.json"
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(path.read_text())["profiles"]["OpenAI"]["api_key"],
+                                 "test-secret")
+                self.assertEqual(json.loads(path.read_text())["profiles"]["OpenAI"]["reasoning_control"],
+                                 "reasoning_effort")
+                if malformed:
+                    self.assertEqual((directory / "config.toml").read_text(), "broken = [")
 
     def open_connect(self):
         os.write(self.tty, b"/con")
         self.expect("Set up or switch providers")
         os.write(self.tty, b"\n")
+        self.expect("Profile ›")
+        os.write(self.tty, b"--add\n")
         self.expect("https://api.openai.com/v1")
         self.expect("\x1b[?25h")
 
@@ -103,10 +122,45 @@ class TerminalTest(unittest.TestCase):
             self.expect("Model ID")
             os.write(self.tty, b"new-model\n")
             self.expect("API key")
+            os.write(self.tty, b"\n")
+            self.expect("Reasoning control")
             self.enter(b"", "Connected to Custom / new-model")
             self.enter(b"After", "Visible reply")
             self.assertEqual(requests.get_nowait()[1]["messages"],
                              [{"role": "user", "content": "After"}])
+            self.enter(b"/connect Stub", "Connected to Stub / test")
+            self.enter(b"Back", "Visible reply")
+            self.assertEqual(requests.get_nowait()[1]["messages"],
+                             [{"role": "user", "content": "Back"}])
+            os.write(self.tty, b"/connect\n")
+            self.expect("Profile ›")
+            self.expect("Switch profile")
+            self.expect("\x1b[?25h")
+            self.enter(b"\x1b[B\x1b[B", "Connected to Custom / new-model")
+            self.enter(b"Again", "Visible reply")
+            self.assertEqual(requests.get_nowait()[1], {
+                "model": "new-model", "messages": [{"role": "user", "content": "Again"}],
+            })
+
+    def test_model_selection_persists_and_resets_history(self):
+        for models, selection in ((("new-model", "test"), b"1"), ((), b"new-model")):
+            with self.subTest(models=models), chat_stub("Visible reply", models=models) as (port, requests), \
+                    self.terminal(port, "reasoning_effort") as directory:
+                self.enter(b"/reasoning on", "Reasoning: on")
+                self.enter(b"Before", "Visible reply")
+                self.assertEqual(requests.get_nowait()[1]["reasoning_effort"], "low")
+                os.write(self.tty, b"/model\n")
+                self.expect("1. new-model" if models else "No model list available")
+                self.expect("Model number or ID")
+                self.enter(selection, "Connected to Stub / new-model")
+                self.enter(b"/reasoning on", "Reasoning control is not configured")
+                self.enter(b"After", "Visible reply")
+                self.assertEqual(requests.get_nowait()[1], {
+                    "model": "new-model", "messages": [{"role": "user", "content": "After"}],
+                })
+                store = json.loads((directory / "profiles.json").read_text())
+                self.assertEqual(store["profiles"][store["active"]]["model"], "new-model")
+                self.assertIsNone(store["profiles"][store["active"]].get("reasoning_control"))
 
     def test_connect_cancel_keeps_chat_and_config(self):
         with chat_stub("Visible reply") as (port, requests), self.terminal(port) as directory:
@@ -146,7 +200,8 @@ class TerminalTest(unittest.TestCase):
             os.write(self.tty, b"/")
             self.expect("View or change reply instructions")
             self.expect("Toggle reasoning for this chat")
-            self.enter(b"\x1b[A", "Reasoning control is not configured")
+            self.expect("List or change models")
+            self.enter(b"\x1b[A\x1b[A", "Reasoning control is not configured")
             os.write(self.tty, b"/sys")
             self.expect("View or change reply instructions")
             os.write(self.tty, b"\n")

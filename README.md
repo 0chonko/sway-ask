@@ -38,9 +38,9 @@ provider config. It prints the binding without editing your Sway config.
 
 On first launch, select a provider, confirm its endpoint, enter a model ID, and
 optionally enter an API key. Use arrows to highlight a provider and Enter to
-select it. Enter advances each setup field. For Claude models, use a compatible gateway such as
-OpenRouter. Use `/connect` in the panel or run `~/.local/bin/sway-ask-chat --setup`
-from a terminal to change providers.
+select it. For Claude models, use a compatible gateway such as OpenRouter.
+Use `/connect` in the panel or `~/.local/bin/sway-ask-chat --setup` in a terminal
+to manage saved profiles.
 
 Add these lines to `~/.config/sway/config`:
 
@@ -51,24 +51,27 @@ bindsym $mod+Shift+a exec $HOME/.local/bin/sway-ask
 
 Replace any existing binding for that shortcut, then run `swaymsg reload`.
 
-The wizard stores a supplied key in a separate owner-only `credentials.json`
-file and uses it only for the chosen base URL. Alternatively, leave the key
-blank and expose `SWAY_ASK_API_KEY` to your Sway session. The environment
-variable takes precedence over a saved key.
-Exporting it in a terminal only affects commands launched from that terminal,
-not hotkeys in an already-running Sway session.
-For a quick terminal test without saving a key in shell history:
+The wizard stores a supplied key in the owner-only profile file and uses it
+only for that API base URL. Alternatively, set `SWAY_ASK_API_KEY` and
+`SWAY_ASK_API_KEY_BASE_URL`. The environment key overrides the saved key only
+when the URL matches. A key without a matching URL is ignored.
+For a quick test without saving a key in shell history (use your profile's URL):
 
 ```bash
-read -rsp 'API key: ' SWAY_ASK_API_KEY; echo; export SWAY_ASK_API_KEY; ./bin/sway-ask
+read -rsp 'API key: ' SWAY_ASK_API_KEY; echo; SWAY_ASK_API_KEY="$SWAY_ASK_API_KEY" SWAY_ASK_API_KEY_BASE_URL=https://api.openai.com/v1 ~/.local/bin/sway-ask-chat; unset SWAY_ASK_API_KEY
 ```
 
-You can also run `~/.local/bin/sway-ask-chat` directly without Sway or foot.
+For the hotkey to see these variables, set them in the Sway session environment
+before starting Sway. The chat command above works without Sway or foot.
 
 ## Provider configuration
 
-Config lives at `$XDG_CONFIG_HOME/sway-ask/config.toml`, or
-`~/.config/sway-ask/config.toml` by default.
+Profiles live in `profiles.json` under `$XDG_CONFIG_HOME/sway-ask` (default:
+`~/.config/sway-ask`). Existing `config.toml` and `credentials.json` files are
+read until the first profile save, then left untouched for rollback. Once
+imported, changes to those old files have no effect. If a migrated key is
+cleared in the app, remove the old `credentials.json` too if you no longer
+want that copy on disk.
 
 | Provider | `base_url` | Example `model` |
 |---|---|---|
@@ -76,8 +79,6 @@ Config lives at `$XDG_CONFIG_HOME/sway-ask/config.toml`, or
 | OpenAI | `https://api.openai.com/v1` | `gpt-4.1-mini` |
 | OpenRouter | `https://openrouter.ai/api/v1` | `openai/gpt-4.1-mini` |
 
-Set `provider` to a display label. If omitted, the endpoint host is shown.
-Both **provider and model** appear in the chat header.
 Model availability and permissions depend on your provider.
 There is no automatic provider fallback.
 Hosted providers use API keys; signing in to ChatGPT or another provider's
@@ -93,17 +94,46 @@ Use Tab instead to insert it without running it. Escape dismisses the dropdown.
 - `/system-prompt` opens an input for new instructions. Submit it blank to see the current instructions.
 - `/system-prompt --clear` removes them.
 - `/reasoning` toggles reasoning; `/reasoning on` and `/reasoning off` set it explicitly.
-- `/connect` reopens provider setup. Completing setup starts a fresh chat; cancelling keeps the current one.
+- `/connect` opens a profile dropdown. Type to filter, use Up/Down to highlight,
+  and press Enter to select. `/connect SAIA` switches directly to SAIA if saved.
+- `/connect --add Ollama` adds a profile without overwriting SAIA. `/connect --edit [name]`
+  edits a saved profile, defaulting to the current one. Leave the key blank to
+  keep it for the same endpoint, or enter `--clear` to remove it.
+- `/model` lists models from the current provider when available. Choose a number
+  or type an ID. `/model <id>` sets a model directly without discovery.
+
+Profile and model changes persist and start a fresh chat. Cancelling leaves the
+chat and settings unchanged.
 
 Commands are handled locally, not sent as user messages. Instructions are sent
 as a system message on each subsequent request. Changes apply only to the
-current session; set `system_prompt` in the config for a persistent default.
+current session; use `/connect --edit` to set a persistent default.
 They guide the model, not guarantee its behavior.
 
-Reasoning control is opt-in per model. Set `reasoning_control = "chat_template_kwargs"`
-for SAIA models supporting `enable_thinking`, or `"reasoning_effort"` for endpoints
-and models that accept both `none` and `low`. With either option, reasoning starts
-off in each new chat. Without one, the provider's default behavior is unchanged.
+Run `/reasoning check` to look up the current model in OpenRouter's public
+catalog. The lookup downloads the catalog without sending your model ID, chat,
+or API key. An unlisted model or an alias without reasoning metadata reports
+`unknown`.
+
+Leave **Reasoning control** blank in `/connect --edit` to use an automatic
+preset: `reasoning.enabled` for OpenRouter, or `reasoning_effort` for OpenAI
+and Groq's Qwen 3.8 27B. The first toggle checks advertised capability before
+changing the setting. Unknown or unsupported models keep the provider default;
+mandatory reasoning cannot be turned off automatically. Catalog support does
+not guarantee that a different endpoint honors the same parameters.
+For other endpoints or unlisted models, pick a preset only if its fields match
+your model's Chat Completions API. Choose `none` to disable the local toggle.
+
+For another request format, set `reasoning_control` in `config.toml` (before
+profile setup), or edit the corresponding profile in `profiles.json` if it
+already exists. For example, in TOML:
+
+```toml
+reasoning_control = { enable = { enable_thinking = true }, disable = { enable_thinking = false } }
+```
+
+See [example payloads](reasoning-controls.example.toml). `/model` remembers
+explicit controls within the profile; changing the endpoint clears them.
 
 An empty line, Ctrl+D, or Ctrl+C exits. Up/down recalls input for this session.
 Replies render as Markdown in interactive terminals if Glow is installed.
@@ -117,13 +147,21 @@ to the configured endpoint. No clipboard access, selected-text capture, command
 execution, or on-disk conversation history. Replies are not copied automatically.
 Chat closes and history resets when you toggle the panel off.
 
-Use HTTPS for hosted endpoints. Your API key comes only from
-`SWAY_ASK_API_KEY`; don't put secrets in this repo.
+Remote endpoints require HTTPS. Plain HTTP is allowed only on loopback.
+API keys can be saved in the owner-only profile file or supplied via the
+environment as described above. Don't share that file or commit secrets.
 The configured provider's data policies still apply.
 
 Version 0.1.0 uses non-streaming requests with a 180-second network timeout.
 It requires text responses from `/chat/completions`; provider-specific model
 options and agent/tool calls are not supported.
+
+## Uninstall
+
+Remove `~/.local/bin/sway-ask` and `~/.local/bin/sway-ask-chat`. Remove the two
+Sway config lines you added above and run `swaymsg reload`. If you also want
+to remove saved profiles and any legacy credentials, delete the `sway-ask`
+directory under `${XDG_CONFIG_HOME:-$HOME/.config}`.
 
 ## Checks
 

@@ -42,6 +42,58 @@ class ChatTests(unittest.TestCase):
             chat.chat(self.config, read_line)
         return output.getvalue(), request
 
+    def test_reasoning_check_reports_catalog_status(self):
+        catalog = {"data": [
+            {"id": "openai/small", "reasoning": {"mandatory": False}},
+            {"id": "openai/always", "reasoning": {"mandatory": True}},
+            {"id": "openai/other", "supported_parameters": []},
+            {"id": "openai/alias", "supported_parameters": ["reasoning"]},
+        ]}
+        self.config["base_url"] = "https://api.openai.com/v1"
+        for model, expected in (("small", "supported"), ("always", "mandatory"),
+                                ("other", "not supported"), ("missing", "unknown"), ("alias", "unknown")):
+            with self.subTest(model=model), \
+                    patch.object(chat, "urlopen", return_value=io.StringIO(json.dumps(catalog))) as fetch:
+                self.config["model"] = model
+                output, request = self.run_chat(["/reasoning check", ""], [])
+                self.assertIn(f"Reasoning support (OpenRouter): {expected}\n", output)
+                fetch.assert_called_once()
+                lookup = fetch.call_args.args[0]
+                self.assertEqual(lookup.full_url, "https://openrouter.ai/api/v1/models")
+                self.assertIsNone(lookup.get_header("Authorization"))
+                request.assert_not_called()
+
+    def test_automatic_reasoning_uses_catalog_before_changing_requests(self):
+        self.config.update(base_url="https://openrouter.ai/api/v1", model="example/small")
+        for entry, expected, states in (
+            ({"reasoning": {"mandatory": False}}, "Reasoning: off", [None, True, False]),
+            ({"reasoning": {"mandatory": True}}, "Reasoning is mandatory", [None, True, True]),
+            ({"supported_parameters": []}, "not supported", [None, None, None]),
+            ({"supported_parameters": ["reasoning"]}, "unknown", [None, None, None]),
+            (None, "unknown", [None, None, None]),
+        ):
+            with self.subTest(entry=entry), patch.object(chat, "urlopen") as fetch:
+                if entry is None:
+                    fetch.side_effect = OSError("offline")
+                else:
+                    catalog = {"data": [{"id": self.config["model"], **entry}]}
+                    fetch.side_effect = lambda *a, **kw: io.StringIO(json.dumps(catalog))
+                output, request = self.run_chat([
+                    "Before", "/reasoning on", "After on", "/reasoning off", "After off", "",
+                ], ["Hi"] * 3)
+                self.assertIn(expected, output)
+                self.assertEqual([call.args[2] for call in request.call_args_list], states)
+                if entry is not None and "reasoning" in entry:
+                    fetch.assert_called_once()
+
+    def test_unadvertised_effort_is_not_sent(self):
+        self.config.update(base_url="https://api.openai.com/v1", model="small")
+        catalog = {"data": [{"id": "openai/small", "reasoning": {"supported_efforts": ["high"]}}]}
+        with patch.object(chat, "urlopen", return_value=io.StringIO(json.dumps(catalog))):
+            output, request = self.run_chat(["/reasoning on", "Hello", ""], ["Hi"])
+        self.assertIn("Reasoning effort 'low' is not advertised", output)
+        self.assertIsNone(request.call_args.args[2])
+
     def test_header_and_system_prompt_commands(self):
         with patch("prompt_toolkit.prompt", return_value=""):
             output, request = self.run_chat([
@@ -62,11 +114,11 @@ class ChatTests(unittest.TestCase):
         ])
 
     def test_menu_and_unknown_commands_are_local(self):
-        output, request = self.run_chat(["/", "/unknown", "/reasoning", ""], [])
+        output, request = self.run_chat(["/", "/unknown", "/reasoning invalid", ""], [])
         self.assertIn("Commands:\n  /system-prompt", output)
-        self.assertIn("/reasoning [on | off]", output)
+        self.assertIn("/reasoning [on | off | check]", output)
         self.assertIn("Unknown command", output)
-        self.assertIn("Reasoning control is not configured", output)
+        self.assertIn("Usage: /reasoning", output)
         request.assert_not_called()
 
     def test_failure_does_not_pollute_history(self):
@@ -89,13 +141,45 @@ class ChatTests(unittest.TestCase):
     def test_request_payload_and_auth(self):
         messages = [{"role": "user", "content": "Hello"}]
         response = io.BytesIO(b'{"choices":[{"message":{"content":"Hi"}}]}')
-        with patch.dict(os.environ, {"SWAY_ASK_API_KEY": "test-key"}), \
+        with patch.dict(os.environ, {"SWAY_ASK_API_KEY": "test-key",
+                                     "SWAY_ASK_API_KEY_BASE_URL": "https://example.test/v1"}), \
                 patch.object(chat, "urlopen", return_value=response) as open_url:
             self.assertEqual(chat.request_reply(self.config, messages), "Hi")
         request = open_url.call_args.args[0]
         self.assertEqual(request.full_url, "https://example.test/v1/chat/completions")
         self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
         self.assertEqual(json.loads(request.data), {"model": "small", "messages": messages})
+
+    def test_reasoning_presets_and_override(self):
+        messages = [{"role": "user", "content": "Hello"}]
+        for host, control, expected in (
+            ("openrouter.ai", None, {"reasoning": {"enabled": True}}),
+            ("api.openai.com", None, {"reasoning_effort": "low"}),
+            ("api.anthropic.com", "thinking",
+             {"thinking": {"type": "enabled", "budget_tokens": 1024}, "max_tokens": 4096}),
+            ("api.together.ai", "reasoning", {"reasoning": {"enabled": True}}),
+            ("api.groq.com", None, {"reasoning_effort": "low"}),
+            ("saia.gwdg.de", None, {}),
+            ("saia.gwdg.de", {"enable": {"enable_thinking": True},
+                             "disable": {"enable_thinking": False}}, {"enable_thinking": True}),
+            ("openrouter.ai", "none", {}),
+        ):
+            with self.subTest(host=host, control=control), patch.object(chat, "api_json") as api:
+                api.return_value = {"choices": [{"message": {"content": "Hi"}}]}
+                config = chat.validate_config({
+                    "base_url": f"https://{host}/v1", "model": "qwen/qwen3.8-27b",
+                    "reasoning_control": control,
+                })
+                base = {"model": config["model"], "messages": messages}
+                chat.request_reply(config, messages)
+                self.assertEqual(api.call_args.args[2],
+                                 {**base, **((chat.reasoning_control(config) or {}).get("disable", {})
+                                             if control else {})})
+                chat.request_reply(config, messages, True)
+                self.assertEqual(api.call_args.args[2], {**base, **expected})
+                chat.request_reply(config, messages, False)
+                self.assertEqual(api.call_args.args[2],
+                                 {**base, **(chat.reasoning_control(config) or {}).get("disable", {})})
 
     def test_local_provider_needs_no_key(self):
         response = io.BytesIO(b'{"choices":[{"message":{"content":"Hi"}}]}')
@@ -117,10 +201,73 @@ class ChatTests(unittest.TestCase):
             path.mkdir()
             (path / "config.toml").write_text((ROOT / "config.example.toml").read_text())
             with patch.dict(os.environ, {"XDG_CONFIG_HOME": directory}):
-                self.assertEqual(chat.load_config()["model"], "llama3.2")
-                (path / "config.toml").write_text('base_url = "file:///tmp"\nmodel = "x"')
-                with self.assertRaises(ValueError):
-                    chat.load_config()
+                active, profiles = chat.load_profiles()
+                self.assertEqual(profiles[active]["model"], "llama3.2")
+                for url in ("file:///tmp", "http://example.test/v1", "https://user@example.test/v1"):
+                    (path / "config.toml").write_text(f'base_url = "{url}"\nmodel = "x"')
+                    with self.subTest(url=url), self.assertRaises(ValueError):
+                        chat.load_profiles()
+
+    def test_auth_stays_with_its_endpoint(self):
+        config = {**self.config, "api_key": "saved", "key_base_url": "https://example.test/v1"}
+        with patch.dict(os.environ, {"SWAY_ASK_API_KEY": "env",
+                                     "SWAY_ASK_API_KEY_BASE_URL": "https://example.test/v1"}, clear=True), \
+                patch.object(chat, "urlopen", side_effect=lambda *a, **k: io.BytesIO(b"{}")) as open_url:
+            chat.api_json(config, "/models")
+            chat.api_json({**config, "base_url": "http://127.0.0.1:11434/v1"}, "/models")
+            with patch.dict(os.environ, {"SWAY_ASK_API_KEY_BASE_URL": ""}):
+                chat.api_json(config, "/models")
+            with self.assertRaises(ValueError):
+                chat.api_json({**config, "base_url": "http://example.test/v1"}, "/models")
+        self.assertEqual([call.args[0].get_header("Authorization")
+                          for call in open_url.call_args_list], ["Bearer env", None, "Bearer saved"])
+
+    def test_legacy_profile_survives_switch_and_failed_save(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(chat, "config_dir", return_value=Path(directory)):
+            path = Path(directory)
+            (path / "config.toml").write_text(
+                'provider = "SAIA"\nbase_url = "https://example.test/v1/"\nmodel = "saia"\n'
+                'system_prompt = "Be brief."\nreasoning_control = "chat_template_kwargs"\n')
+            (path / "credentials.json").write_text('{"https://example.test/v1": "saved"}')
+            active, profiles = chat.load_profiles()
+            self.assertEqual(active, "SAIA")
+            self.assertEqual(profiles[active]["api_key"], "saved")
+            self.assertEqual(profiles[active]["system_prompt"], "Be brief.")
+            self.assertEqual(profiles[active]["reasoning_control"], "chat_template_kwargs")
+            profiles["Ollama"] = {"base_url": "http://localhost:11434/v1", "model": "llama"}
+            chat.save_profiles("Ollama", profiles)
+            with patch.object(Path, "replace", side_effect=OSError("disk failure")), \
+                    self.assertRaises(OSError):
+                chat.save_profiles("SAIA", profiles)
+            self.assertEqual(chat.load_profiles(), ("Ollama", profiles))
+            self.assertEqual(len(list(path.iterdir())), 3)
+            name, _ = chat.connect("Ollama", profiles, "saia", False)
+            chat.save_profiles(name, profiles)
+            self.assertEqual(chat.load_profiles(), ("SAIA", profiles))
+
+    def test_edit_blank_keeps_key_only_for_same_endpoint(self):
+        config = {**self.config, "api_key": "saved", "key_base_url": "https://example.test/v1"}
+        for url, key, expected in ((config["base_url"], "", "saved"),
+                                   (config["base_url"], "--clear", None),
+                                   ("http://localhost:11434/v1", "", None)):
+            with self.subTest(url=url, key=key), patch("prompt_toolkit.PromptSession") as session:
+                session.return_value.prompt.side_effect = [url, "small", key, "Be concise.", ""]
+                _, settings = chat.setup({"Example": config}, "Example", config)
+                self.assertEqual(settings.get("api_key"), expected)
+
+    def test_edit_reasoning_default_stays_with_endpoint_and_model(self):
+        config = {**self.config, "reasoning_control": "chat_template_kwargs"}
+        for url, model, expected in (
+            (config["base_url"], "small", "chat_template_kwargs"),
+            (config["base_url"], "other", None),
+            ("https://other.test/v1", "small", None),
+        ):
+            with self.subTest(url=url, model=model), patch("prompt_toolkit.PromptSession") as session:
+                prompt = session.return_value.prompt
+                prompt.side_effect = [url, model, "", "", ""]
+                chat.setup({"Example": config}, "Example", config)
+                self.assertEqual(prompt.call_args.kwargs["default"], expected or "")
 
 
 class TerminalTests(unittest.TestCase):

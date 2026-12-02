@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
@@ -18,11 +17,36 @@ COMMANDS = {
     "/system-prompt": "View or change reply instructions",
     "/connect": "Set up or switch providers",
     "/reasoning": "Toggle reasoning for this chat",
+    "/model": "List or change models",
 }
 TERMINAL_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+REASONING_CONTROLS = {
+    "chat_template_kwargs": {
+        "disable": {"chat_template_kwargs": {"enable_thinking": False}},
+        "enable": {"chat_template_kwargs": {"enable_thinking": True}},
+    },
+    "reasoning_effort": {
+        "disable": {"reasoning_effort": "none"},
+        "enable": {"reasoning_effort": "low"},
+    },
+    "reasoning": {
+        "disable": {"reasoning": {"enabled": False}},
+        "enable": {"reasoning": {"enabled": True}},
+    },
+    "thinking": {
+        "disable": {"thinking": {"type": "disabled"}},
+        "enable": {"thinking": {"type": "enabled", "budget_tokens": 1024}, "max_tokens": 4096},
+    },
+}
+REASONING_DEFAULTS = {
+    "api.openai.com": "reasoning_effort",
+    "openrouter.ai": "reasoning",
+}
 PROVIDERS = {
     "OpenAI": "https://api.openai.com/v1",
     "OpenRouter": "https://openrouter.ai/api/v1",
+    "Claude": "https://api.anthropic.com/v1",
+    "SAIA": "https://saia.gwdg.de/v1",
     "Groq": "https://api.groq.com/openai/v1",
     "Together AI": "https://api.together.xyz/v1",
     "Ollama": "http://localhost:11434/v1",
@@ -31,12 +55,12 @@ PROVIDERS = {
 }
 
 
-def command_matches(text, choices=COMMANDS):
-    if text.startswith("/"):
+def command_matches(text, choices=COMMANDS, prefix="/"):
+    if text.startswith(prefix):
         yield from (choice for choice in choices if choice.lower().startswith(text.lower()))
 
 
-def interactive_prompt(choices=COMMANDS):
+def interactive_prompt(choices=COMMANDS, *, prefix="/"):
     from prompt_toolkit import PromptSession
     from prompt_toolkit.completion import Completer, Completion
     from prompt_toolkit.filters import Condition, has_completions
@@ -46,7 +70,7 @@ def interactive_prompt(choices=COMMANDS):
     class SlashCompleter(Completer):
         def get_completions(self, document, complete_event):
             if document.is_cursor_at_the_end:
-                for command in command_matches(document.text, choices):
+                for command in command_matches(document.text, choices, prefix):
                     yield Completion(command + " ", start_position=-len(document.text),
                                      display=command, display_meta=choices[command])
 
@@ -54,8 +78,9 @@ def interactive_prompt(choices=COMMANDS):
     session = PromptSession(
         [("class:composer", "Ask › ")],
         completer=SlashCompleter(), key_bindings=keys, erase_when_done=True,
-        reserve_space_for_menu=len(choices) + 1,
-        bottom_toolbar=" / Commands    Ctrl+D Close ",
+        reserve_space_for_menu=min(len(choices) + 1, 8),
+        bottom_toolbar=(" / Commands    Ctrl+D Close " if prefix else
+                        " ↑/↓ Select    Enter Confirm    Ctrl+C Cancel "),
         style=Style.from_dict({"composer": "ansicyan bold", "bottom-toolbar": "noreverse ansibrightblack"}),
     )
 
@@ -63,8 +88,8 @@ def interactive_prompt(choices=COMMANDS):
     def in_command():
         buffer = session.default_buffer
         text = buffer.text
-        return (buffer.document.is_cursor_at_the_end and text.startswith("/")
-                and not any(char.isspace() for char in text))
+        return (buffer.document.is_cursor_at_the_end and text.startswith(prefix)
+                and (not prefix or not any(char.isspace() for char in text)))
 
     @keys.add("tab", filter=in_command | has_completions)
     def select_command(event):
@@ -91,7 +116,7 @@ def interactive_prompt(choices=COMMANDS):
         buffer = event.current_buffer
         buffer.cancel_completion()
         buffer.delete_before_cursor()
-        if next(command_matches(buffer.text, choices), None):
+        if next(command_matches(buffer.text, choices, prefix), None):
             buffer.start_completion()
 
     return session
@@ -117,88 +142,285 @@ def config_dir():
     return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "sway-ask"
 
 
-def setup():
+def reasoning_control(config):
+    control = config.get("reasoning_control")
+    if isinstance(control, dict):
+        return control
+    if not control:
+        host = urlsplit(config["base_url"]).hostname
+        control = REASONING_DEFAULTS.get(host)
+        if host == "api.groq.com" and config["model"] == "qwen/qwen3.8-27b":
+            control = "reasoning_effort"
+    return REASONING_CONTROLS.get(control)
+
+
+def setup(profiles, name="", previous=None):
     from prompt_toolkit import PromptSession
 
-    pick = interactive_prompt({f"/{name}": url for name, url in PROVIDERS.items()})
     prompt = PromptSession().prompt
-    print("Sway Ask setup · Choose a provider and press Enter.")
+    settings = dict(previous or {})
+    if previous is None:
+        pick = interactive_prompt({f"/{provider}": url for provider, url in PROVIDERS.items()})
+        print("Sway Ask setup · Choose a provider and press Enter.")
+        while True:
+            provider = pick.prompt("Provider › ", default="/",
+                                   pre_run=pick.default_buffer.start_completion).strip().removeprefix("/")
+            if provider in PROVIDERS:
+                break
+        settings["provider"] = provider
+        name = name or provider
+        while name.startswith("--") or any(name.casefold() == saved.casefold() for saved in profiles):
+            name = prompt("Choose a unique profile name › ", default=name).strip()
+            if not name:
+                raise EOFError
+    default_url = settings.get("base_url", PROVIDERS.get(settings.get("provider"), ""))
     while True:
-        provider = pick.prompt("Provider › ", default="/",
-                               pre_run=pick.default_buffer.start_completion).strip().removeprefix("/")
-        if provider in PROVIDERS:
+        try:
+            base_url = api_base(prompt("Base URL › ", default=default_url))
+        except ValueError as error:
+            print(error)
+        else:
             break
-    while True:
-        base_url = prompt("Base URL › ", default=PROVIDERS[provider]).strip().rstrip("/")
-        url = urlsplit(base_url)
-        if url.scheme in ("http", "https") and url.hostname and not url.username and not (
-            url.password or url.query or url.fragment
-        ) and (url.scheme == "https" or url.hostname in ("localhost", "127.0.0.1", "::1")):
-            break
-        print("Use an HTTPS API base URL, or HTTP on localhost.")
     model = ""
     while not model:
-        model = prompt("Model ID › ").strip()
-    key = prompt("API key (blank to use the environment or no key) › ", is_password=True).strip()
-    directory = config_dir()
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = directory / "config.toml"
-    previous = tomllib.loads(path.read_text()) if path.exists() else {}
-    settings = {"provider": provider, "base_url": base_url, "model": model}
-    if "system_prompt" in previous:
-        settings["system_prompt"] = previous["system_prompt"]
-    if (previous.get("base_url"), previous.get("model")) == (base_url, model):
-        if "reasoning_control" in previous:
-            settings["reasoning_control"] = previous["reasoning_control"]
-    if key:
-        with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as file:
-            json.dump({base_url: key}, file)
-        os.replace(file.name, directory / "credentials.json")
-    else:
-        (directory / "credentials.json").unlink(missing_ok=True)
-    path.write_text("".join(f"{name} = {json.dumps(value, ensure_ascii=False)}\n"
-                            for name, value in settings.items()))
+        model = prompt("Model ID › ", default=settings.get("model", "")).strip()
+    if settings.get("base_url", "").strip().rstrip("/") != base_url:
+        settings.pop("api_key", None)
+        settings.pop("key_base_url", None)
+        settings.pop("reasoning_control", None)
+        settings.pop("model_reasoning_controls", None)
+    if model != settings.get("model"):
+        settings.pop("reasoning_control", None)
+    key = PromptSession(is_password=True).prompt(
+        "API key (blank keeps this endpoint's saved key; --clear removes it) › "
+    ).strip()
+    if key == "--clear":
+        settings.pop("api_key", None)
+        settings.pop("key_base_url", None)
+    elif key:
+        settings["api_key"] = key
+        settings["key_base_url"] = base_url
+    if previous is not None:
+        settings["system_prompt"] = prompt("Default system prompt › ",
+                                           default=settings.get("system_prompt", ""))
+    control = settings.get("reasoning_control")
+    custom = isinstance(control, dict)
+    modes = ", ".join(REASONING_CONTROLS)
+    while True:
+        mode = prompt(f"Reasoning control ({modes}, none, or blank for auto) › ",
+                      default="custom" if custom else control or "").strip()
+        if custom and mode == "custom":
+            break
+        if not mode or mode == "none" or mode in REASONING_CONTROLS:
+            settings["reasoning_control"] = mode or None
+            break
+    settings.update(base_url=base_url, model=model)
+    return name, settings
 
 
-def load_config():
-    path = config_dir() / "config.toml"
-    with path.open("rb") as f:
-        config = tomllib.load(f)
+def api_base(value):
+    value = value.strip().rstrip("/")
+    url = urlsplit(value)
+    if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
+            or any(char.isspace() for char in value) or "?" in value or "#" in value
+            or (url.scheme == "http" and url.hostname not in ("localhost", "127.0.0.1", "::1"))):
+        raise ValueError("Use an HTTPS API base URL, or HTTP on localhost.")
+    if url.port == 0:
+        raise ValueError("API port must be nonzero.")
+    return value
+
+
+def validate_config(config):
+    if not isinstance(config, dict):
+        raise ValueError("Invalid provider configuration.")
     for key in ("base_url", "model"):
         if not isinstance(config.get(key), str) or not config[key].strip():
-            raise ValueError(f"Set {key} in {path}")
-    url = urlsplit(config["base_url"])
-    if url.scheme not in ("http", "https") or not url.netloc:
-        raise ValueError("base_url must be an http(s) URL")
-    for key in ("provider", "system_prompt"):
+            raise ValueError(f"Set {key} in the provider configuration.")
+    api_base(config["base_url"])
+    for key in ("provider", "system_prompt", "api_key", "key_base_url"):
         if key in config and not isinstance(config[key], str):
             raise ValueError(f"{key} must be a string")
-    if config.get("reasoning_control") not in (None, "chat_template_kwargs", "reasoning_effort"):
-        raise ValueError("reasoning_control must be chat_template_kwargs or reasoning_effort")
+    control = config.get("reasoning_control")
+    if isinstance(control, dict):
+        if control.keys() != {"enable", "disable"} or not all(
+                isinstance(payload, dict) for payload in control.values()):
+            raise ValueError("Custom reasoning_control needs enable and disable payload tables")
+    elif control not in (None, "none", *REASONING_CONTROLS):
+        raise ValueError("Unknown reasoning_control preset")
+    if "model_reasoning_controls" in config and not isinstance(config["model_reasoning_controls"], dict):
+        raise ValueError("model_reasoning_controls must be a mapping")
     return config
 
 
-def request_reply(config, messages, reasoning=False):
-    headers = {"Content-Type": "application/json"}
+def load_profiles():
+    directory = config_dir()
+    try:
+        store = json.loads((directory / "profiles.json").read_text())
+    except FileNotFoundError:
+        try:
+            config = tomllib.loads((directory / "config.toml").read_text())
+        except FileNotFoundError:
+            return None, {}
+        validate_config(config)
+        base_url = api_base(config["base_url"])
+        name = config.get("provider") or urlsplit(base_url).hostname
+        config.pop("api_key", None)
+        try:
+            keys = json.loads((directory / "credentials.json").read_text())
+        except FileNotFoundError:
+            keys = {}
+        if not isinstance(keys, dict):
+            raise ValueError("Invalid credentials.json")
+        if key := keys.get(base_url):
+            config.update(api_key=key, key_base_url=base_url)
+        return name, {name: validate_config(config)}
+    if not isinstance(store, dict) or not isinstance(store.get("profiles"), dict):
+        raise ValueError("Invalid profiles.json")
+    profiles = store["profiles"]
+    active = store.get("active")
+    if not isinstance(active, str) or active not in profiles:
+        raise ValueError("Missing active profile in profiles.json")
+    return active, profiles
+
+
+def save_profiles(active, profiles):
+    directory = config_dir()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as file:
+        path = Path(file.name)
+        try:
+            json.dump({"active": active, "profiles": profiles}, file, indent=2)
+            file.close()
+            path.replace(directory / "profiles.json")
+        finally:
+            path.unlink(missing_ok=True)
+
+
+def connect(active, profiles, choice, interactive):
+    if not choice and profiles:
+        if not interactive:
+            print("Saved profiles: " + ", ".join(f"{name} (active)" if name == active else name
+                                                 for name in profiles))
+            return None
+        choices = {name: "Active profile" if name == active else "Switch profile" for name in profiles}
+        choices.update({"--add": "Add a profile", "--edit": "Edit a saved profile"})
+        pick = interactive_prompt(choices, prefix="")
+        choice = pick.prompt("Profile › ", pre_run=pick.default_buffer.start_completion).strip()
+        if not choice:
+            return None
+    action, _, target = choice.partition(" ")
+    if action not in ("--add", "--edit"):
+        target = choice
+    target = target.strip()
+    name = next((name for name in profiles if name.casefold() == target.casefold()), target)
+    if not profiles or action in ("--add", "--edit"):
+        if not interactive:
+            raise ValueError("Profile setup requires an interactive terminal.")
+        if action == "--edit":
+            name = name or active
+            if name not in profiles:
+                raise ValueError(f"No profile named {name!r}.")
+            return setup(profiles, name, profiles[name])
+        return setup(profiles, target)
+    if name not in profiles:
+        raise ValueError(f"No profile named {name!r}.")
+    return name, validate_config(profiles[name])
+
+
+def api_json(config, endpoint, payload=None, timeout=180):
+    base_url = api_base(config["base_url"])
     key = os.environ.get("SWAY_ASK_API_KEY")
-    if not key:
-        credentials = config_dir() / "credentials.json"
-        if credentials.exists():
-            key = json.loads(credentials.read_text()).get(config["base_url"].rstrip("/"))
-    payload = {"model": config["model"], "messages": messages}
-    if config.get("reasoning_control") == "chat_template_kwargs":
-        payload["chat_template_kwargs"] = {"enable_thinking": reasoning}
-    elif config.get("reasoning_control") == "reasoning_effort":
-        payload["reasoning_effort"] = "low" if reasoning else "none"
-    request = Request(
-        config["base_url"].rstrip("/") + "/chat/completions",
-        data=json.dumps(payload).encode(),
-        headers=headers,
-    )
+    key_url = os.environ.get("SWAY_ASK_API_KEY_BASE_URL", "").strip().rstrip("/")
+    if not key or key_url != base_url:
+        key = config.get("api_key") if config.get("key_base_url") == base_url else None
+    request = Request(base_url + endpoint)
+    if payload is not None:
+        request.data = json.dumps(payload).encode()
+        request.add_header("Content-Type", "application/json")
     if key:
         request.add_unredirected_header("Authorization", f"Bearer {key}")
-    with urlopen(request, timeout=180) as response:
-        data = json.load(response)
+    with urlopen(request, timeout=timeout) as response:
+        return json.load(response)
+
+
+def select_model(config):
+    from prompt_toolkit import prompt
+
+    try:
+        data = api_json(config, "/models", timeout=5)
+        models = sorted({item["id"] for item in data["data"] if isinstance(item, dict)
+                         and isinstance(item.get("id"), str) and item["id"].strip()
+                         and item["id"].isprintable()})
+    except (OSError, ValueError, KeyError, TypeError):
+        models = []
+    if models:
+        for index, model in enumerate(models, 1):
+            print(f"  {index}. {model}")
+    else:
+        print("No model list available. Enter a model ID manually.")
+    selected = prompt("Model number or ID (blank cancels) › ").strip()
+    if selected.isascii() and selected.isdecimal() and len(selected) <= len(str(len(models))):
+        index = int(selected)
+        if 1 <= index <= len(models):
+            return models[index - 1]
+    return selected
+
+
+def change_profile(command, argument, profile, interactive):
+    active, profiles = load_profiles()
+    if command == "/connect":
+        changed = connect(active, profiles, argument, interactive)
+        if changed is None:
+            return None
+        name, settings = changed
+    else:
+        name = profile or active
+        settings = validate_config(profiles.get(name))
+        if not argument and not interactive:
+            print(f"Current model: {settings['model']}. Use /model <id> to change it.")
+            return None
+        model = argument or select_model(settings)
+        if not model or model == settings["model"]:
+            return None
+        controls = dict(settings.get("model_reasoning_controls", {}))
+        if control := settings.get("reasoning_control"):
+            controls[settings["model"]] = control
+        else:
+            controls.pop(settings["model"], None)
+        settings = validate_config({**settings, "model": model,
+                                    "reasoning_control": controls.get(model),
+                                    "model_reasoning_controls": controls})
+    save_profiles(name, {**profiles, name: settings})
+    return name, settings
+
+
+def verify_reasoning(config):
+    model = config["model"].strip()
+    host = urlsplit(config["base_url"]).hostname
+    prefix = {"api.openai.com": "openai", "api.anthropic.com": "anthropic"}.get(host)
+    if prefix and "/" not in model:
+        model = f"{prefix}/{model}"
+    request = Request("https://openrouter.ai/api/v1/models")
+    with urlopen(request, timeout=5) as response:
+        catalog = json.load(response)
+    for entry in catalog["data"]:
+        if entry["id"] == model:
+            metadata = entry.get("reasoning")
+            if isinstance(metadata, dict):
+                return metadata
+            parameters = entry.get("supported_parameters")
+            if isinstance(parameters, list) and not {"reasoning", "reasoning_effort"}.intersection(parameters):
+                return False
+            break
+    return None
+
+
+def request_reply(config, messages, reasoning=None):
+    payload = {"model": config["model"], "messages": messages}
+    if reasoning is not None or config.get("reasoning_control"):
+        if control := reasoning_control(config):
+            payload = {**control["enable" if reasoning else "disable"], **payload}
+    data = api_json(config, "/chat/completions", payload)
     try:
         answer = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
@@ -222,17 +444,18 @@ def handle_command(line, system_prompt):
     return system_prompt
 
 
-def chat(config, read_line=None):
+def chat(config, read_line=None, profile=None):
     interactive = read_line is not None
-    provider = config.get("provider") or urlsplit(config["base_url"]).netloc
+    provider = config.get("provider") or urlsplit(api_base(config["base_url"])).netloc
+    label = f"{profile} ({provider})" if profile and profile != provider else provider
     if interactive:
-        print(f"\x1b[1mSway Ask\x1b[0m\n\x1b[2m{provider} / {config['model']}\x1b[0m")
+        print(f"\x1b[1mSway Ask\x1b[0m\n\x1b[2m{label} / {config['model']}\x1b[0m")
     else:
-        print(f"Sway Ask · {provider} / {config['model']}")
+        print(f"Sway Ask · {label} / {config['model']}")
         print("/ for commands · Ctrl+D to exit")
     glow = shutil.which("glow") if sys.stdout.isatty() else None
     system_prompt = config.get("system_prompt", "")
-    reasoning = False
+    reasoning = capability = None
     history = []
     while True:
         try:
@@ -252,8 +475,9 @@ def chat(config, read_line=None):
                 print(TERMINAL_CONTROLS.sub("", line))
         if line == "/":
             print("Commands:\n  /system-prompt [text | --clear] — view or change reply instructions")
-            print("  /reasoning [on | off] — toggle reasoning for this chat")
-            print("  /connect — set up or switch providers")
+            print("  /reasoning [on | off | check] — toggle reasoning or check model support")
+            print("  /connect [profile | --add | --edit] — manage providers")
+            print("  /model [id] — list or change models")
             continue
         command, *args = line.split(maxsplit=1)
         if command == "/system-prompt" and not args and interactive:
@@ -265,33 +489,60 @@ def chat(config, read_line=None):
                 continue
             if value:
                 line = f"/system-prompt {value}"
-        if command == "/connect":
-            if args:
-                print("Usage: /connect")
-            elif not interactive:
-                print("/connect requires an interactive terminal.")
+        if command in ("/connect", "/model"):
+            try:
+                changed = change_profile(command, args[0] if args else "", profile, interactive)
+            except (EOFError, KeyboardInterrupt):
+                print("Setup cancelled.")
+            except (OSError, ValueError) as error:
+                print(f"Setup failed: {error}")
             else:
-                try:
-                    setup()
-                    config = load_config()
-                except (EOFError, KeyboardInterrupt):
-                    print("Setup cancelled.")
-                except (OSError, ValueError) as error:
-                    print(f"Setup failed: {error}")
-                else:
-                    system_prompt = config.get("system_prompt", "")
-                    reasoning = False
-                    history.clear()
-                    print(f"Connected to {config['provider']} / {config['model']}. Started a fresh chat.")
+                if changed is None:
+                    continue
+                profile, config = changed
+                system_prompt = config.get("system_prompt", "")
+                reasoning = capability = None
+                history.clear()
+                print(f"Connected to {profile} / {config['model']}. Started a fresh chat.")
             continue
         if command == "/reasoning":
-            if not config.get("reasoning_control"):
+            check = args == ["check"]
+            if args and args[0] not in ("on", "off", "check"):
+                print("Usage: /reasoning [on | off | check]")
+                continue
+            control = reasoning_control(config)
+            if not check and not control:
                 print("Reasoning control is not configured for this provider/model.")
-            elif args and args[0] not in ("on", "off"):
-                print("Usage: /reasoning [on | off]")
-            else:
-                reasoning = args[0] == "on" if args else not reasoning
-                print(f"Reasoning: {'on' if reasoning else 'off'}")
+                continue
+            automatic = not config.get("reasoning_control")
+            if check or (automatic and capability is None):
+                try:
+                    capability = verify_reasoning(config)
+                except (OSError, ValueError, KeyError, TypeError):
+                    if check:
+                        print("Reasoning support (OpenRouter): unknown (catalog unavailable)")
+                        continue
+            if not isinstance(capability, dict) and (check or automatic):
+                status = "not supported" if capability is False else "unknown"
+                suffix = "" if check else "; setting unchanged."
+                print(f"Reasoning support (OpenRouter): {status}{suffix}")
+                continue
+            if check:
+                status = "mandatory" if capability.get("mandatory") else "supported"
+                print(f"Reasoning support (OpenRouter): {status}")
+                continue
+            enabled = args[0] == "on" if args else not reasoning
+            if automatic:
+                effort = control["enable" if enabled else "disable"].get("reasoning_effort")
+                efforts = capability.get("supported_efforts")
+                if not enabled and capability.get("mandatory"):
+                    print("Reasoning is mandatory for this model; setting unchanged.")
+                    continue
+                if effort and isinstance(efforts, list) and effort not in efforts:
+                    print(f"Reasoning effort {effort!r} is not advertised; setting unchanged.")
+                    continue
+            reasoning = enabled
+            print(f"Reasoning: {'on' if reasoning else 'off'}")
             continue
         if command.startswith("/"):
             system_prompt = handle_command(line, system_prompt)
@@ -310,7 +561,7 @@ def chat(config, read_line=None):
             finally:
                 if interactive:
                     print("\r\x1b[K", end="", flush=True)
-        except (HTTPError, URLError, OSError, ValueError) as error:
+        except (OSError, ValueError) as error:
             print(f"Request failed: {error}")
             continue
         history.extend([
@@ -328,20 +579,29 @@ def main():
     parser.add_argument("--setup", action="store_true", help="Configure a provider interactively.")
     args = parser.parse_args()
     interactive = sys.stdin.isatty() and sys.stdout.isatty()
-    if args.setup or (interactive and not (config_dir() / "config.toml").exists()):
-        if not interactive:
-            parser.error("--setup requires an interactive terminal")
-        try:
-            setup()
-        except (EOFError, KeyboardInterrupt):
-            return 0
-        except (OSError, ValueError, ImportError) as error:
-            print(f"Setup failed: {error}", file=sys.stderr)
-            input("Press Enter to close.")
-            return 1
+    if args.setup and not interactive:
+        parser.error("--setup requires an interactive terminal")
     try:
-        config = load_config()
-    except (OSError, ValueError) as error:
+        try:
+            profile, profiles = load_profiles()
+        except tomllib.TOMLDecodeError:
+            if not args.setup:
+                raise
+            print("Invalid config.toml. The old file will be left untouched.")
+            profile, profiles = None, {}
+        if args.setup or (interactive and not profiles):
+            changed = connect(profile, profiles, "", interactive)
+            if changed is None:
+                return 0
+            profile, settings = changed
+            profiles = {**profiles, profile: settings}
+            save_profiles(profile, profiles)
+        if profile is None:
+            raise ValueError("No provider configured. Run sway-ask-chat --setup.")
+        config = validate_config(profiles[profile])
+    except (EOFError, KeyboardInterrupt):
+        return 0
+    except (OSError, ValueError, ImportError) as error:
         print(f"Configuration error: {error}", file=sys.stderr)
         if sys.stdin.isatty():
             input("Press Enter to close.")
@@ -357,7 +617,7 @@ def main():
                 print("Install prompt_toolkit for the interactive command menu.", file=sys.stderr)
                 input("Press Enter to close.")
                 return 1
-        chat(config, read_line)
+        chat(config, read_line, profile)
     except KeyboardInterrupt:
         print()
     return 0
