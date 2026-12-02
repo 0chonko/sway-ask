@@ -56,9 +56,12 @@ class ChatTests(unittest.TestCase):
             {"role": "user", "content": "Again"},
         ])
 
-    def test_unknown_command_is_not_sent(self):
-        output, request = self.run_chat(["/unknown", ""], [])
+    def test_menu_and_unknown_commands_are_local(self):
+        output, request = self.run_chat(["/", "/unknown", "/reasoning", ""], [])
+        self.assertIn("Commands:\n  /system-prompt", output)
+        self.assertIn("/reasoning [on | off]", output)
         self.assertIn("Unknown command", output)
+        self.assertIn("Reasoning control is not configured", output)
         request.assert_not_called()
 
     def test_failure_does_not_pollute_history(self):
@@ -115,6 +118,26 @@ class ChatTests(unittest.TestCase):
                     chat.load_config()
 
 
+class TerminalTests(unittest.TestCase):
+    def test_tab_completes_command_only_at_start(self):
+        with patch.object(chat.readline, "get_begidx", return_value=0):
+            self.assertEqual(chat.complete_command("/sys", 0), "/system-prompt ")
+            self.assertIsNone(chat.complete_command("/sys", 1))
+            self.assertEqual(chat.complete_command("/rea", 0), "/reasoning ")
+        with patch.object(chat.readline, "get_begidx", return_value=6):
+            self.assertIsNone(chat.complete_command("/sys", 0))
+
+    def test_markdown_renderer_and_plain_text_fallback(self):
+        for error, expected in ((None, ""), (OSError("unavailable"), "**Reply**\n")):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), patch.object(
+                chat.subprocess, "run", side_effect=error
+            ) as render:
+                chat.render_reply("**Reply**\x1b", "/usr/bin/glow")
+            self.assertEqual(render.call_args.kwargs["input"], "**Reply**")
+            self.assertEqual(output.getvalue(), expected)
+
+
 class IntegrationTests(unittest.TestCase):
     def test_chat_over_http(self):
         requests = []
@@ -144,10 +167,11 @@ class IntegrationTests(unittest.TestCase):
                     path.mkdir()
                     (path / "config.toml").write_text(
                         f'base_url = "http://127.0.0.1:{server.server_port}/v1"\n'
-                        'provider = "Local test"\nmodel = "test-model"\n')
+                        'provider = "Local test"\nmodel = "test-model"\n'
+                        'reasoning_control = "chat_template_kwargs"\n')
                     result = subprocess.run(
                         [os.sys.executable, str(ROOT / "bin/sway-ask-chat")],
-                        input="/system-prompt Be brief.\nHello\n\n",
+                        input="/system-prompt Be brief.\nHello\n/reasoning\nAgain\n/reasoning off\nLast\n\n",
                         capture_output=True, text=True, timeout=10,
                         env={**os.environ, "XDG_CONFIG_HOME": directory, "SWAY_ASK_API_KEY": ""},
                     )
@@ -157,13 +181,18 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Local test / test-model", result.stdout)
         self.assertIn("Local test reply", result.stdout)
-        self.assertEqual(requests, [("/v1/chat/completions", {
+        self.assertEqual(requests[0], ("/v1/chat/completions", {
             "model": "test-model",
+            "chat_template_kwargs": {"enable_thinking": False},
             "messages": [
                 {"role": "system", "content": "Be brief."},
                 {"role": "user", "content": "Hello"},
             ],
-        })])
+        }))
+        self.assertEqual(
+            [payload["chat_template_kwargs"]["enable_thinking"] for _, payload in requests],
+            [False, True, False],
+        )
 
 
 class LauncherTests(unittest.TestCase):

@@ -4,11 +4,41 @@ import json
 import os
 from pathlib import Path
 import readline
+import re
+import shutil
+import subprocess
 import sys
 import tomllib
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
+
+
+COMMANDS = ("/system-prompt", "/reasoning")
+
+
+def complete_command(text, state):
+    if readline.get_begidx() == 0 and text.startswith("/"):
+        matches = [command + " " for command in COMMANDS if command.startswith(text)]
+        if state < len(matches):
+            return matches[state]
+    return None
+
+
+def render_reply(answer, glow):
+    answer = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", answer)
+    if glow:
+        width = shutil.get_terminal_size().columns
+        try:
+            sys.stdout.flush()
+            subprocess.run(
+                [glow, "--width", str(width), "-"], input=answer, text=True,
+                stderr=subprocess.DEVNULL, check=True,
+            )
+            return
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    print(answer)
 
 
 def load_config():
@@ -25,17 +55,24 @@ def load_config():
     for key in ("provider", "system_prompt"):
         if key in config and not isinstance(config[key], str):
             raise ValueError(f"{key} must be a string")
+    if config.get("reasoning_control") not in (None, "chat_template_kwargs", "reasoning_effort"):
+        raise ValueError("reasoning_control must be chat_template_kwargs or reasoning_effort")
     return config
 
 
-def request_reply(config, messages):
+def request_reply(config, messages, reasoning=False):
     headers = {"Content-Type": "application/json"}
     key = os.environ.get("SWAY_ASK_API_KEY")
     if key:
         headers["Authorization"] = f"Bearer {key}"
+    payload = {"model": config["model"], "messages": messages}
+    if config.get("reasoning_control") == "chat_template_kwargs":
+        payload["chat_template_kwargs"] = {"enable_thinking": reasoning}
+    elif config.get("reasoning_control") == "reasoning_effort":
+        payload["reasoning_effort"] = "low" if reasoning else "none"
     request = Request(
         config["base_url"].rstrip("/") + "/chat/completions",
-        data=json.dumps({"model": config["model"], "messages": messages}).encode(),
+        data=json.dumps(payload).encode(),
         headers=headers,
     )
     with urlopen(request, timeout=180) as response:
@@ -50,11 +87,11 @@ def request_reply(config, messages):
 
 
 def handle_command(line, system_prompt):
-    command, _, value = line.partition(" ")
-    value = value.strip()
+    command, *args = line.split(maxsplit=1)
     if command != "/system-prompt":
-        print("Unknown command. Use /system-prompt [text | --clear].")
+        print("Unknown command. Enter / to see available commands.")
         return system_prompt
+    value = args[0] if args else ""
     if not value:
         print(f"System prompt: {system_prompt or '(none)'}")
         return system_prompt
@@ -66,8 +103,10 @@ def handle_command(line, system_prompt):
 def chat(config):
     provider = config.get("provider") or urlsplit(config["base_url"]).netloc
     print(f"Sway Ask · {provider} / {config['model']}")
-    print("/system-prompt [text | --clear] · empty line or Ctrl+D to exit")
+    print("/ for commands · Ctrl+D to exit")
+    glow = shutil.which("glow") if sys.stdout.isatty() else None
     system_prompt = config.get("system_prompt", "")
+    reasoning = False
     history = []
     while True:
         try:
@@ -77,7 +116,21 @@ def chat(config):
             break
         if not line:
             break
-        if line.startswith("/"):
+        if line == "/":
+            print("Commands:\n  /system-prompt [text | --clear] — view or change reply instructions")
+            print("  /reasoning [on | off] — toggle reasoning for this chat")
+            continue
+        command, *args = line.split(maxsplit=1)
+        if command == "/reasoning":
+            if not config.get("reasoning_control"):
+                print("Reasoning control is not configured for this provider/model.")
+            elif args and args[0] not in ("on", "off"):
+                print("Usage: /reasoning [on | off]")
+            else:
+                reasoning = args[0] == "on" if args else not reasoning
+                print(f"Reasoning: {'on' if reasoning else 'off'}")
+            continue
+        if command.startswith("/"):
             system_prompt = handle_command(line, system_prompt)
             continue
         messages = []
@@ -86,7 +139,7 @@ def chat(config):
         messages.extend(history)
         messages.append({"role": "user", "content": line})
         try:
-            answer = request_reply(config, messages)
+            answer = request_reply(config, messages, reasoning)
         except (HTTPError, URLError, OSError, ValueError) as error:
             print(f"Request failed: {error}")
             continue
@@ -94,7 +147,8 @@ def chat(config):
             {"role": "user", "content": line},
             {"role": "assistant", "content": answer},
         ])
-        print(f"\n{answer}")
+        print()
+        render_reply(answer, glow)
 
 
 def main():
@@ -109,6 +163,11 @@ def main():
             input("Press Enter to close.")
         return 1
     try:
+        if sys.stdin.isatty():
+            readline.set_completer(complete_command)
+            readline.set_completer_delims(" \t")
+            readline.parse_and_bind("bind ^I rl_complete" if getattr(readline, "backend", "") == "editline"
+                                    else "tab: complete")
         chat(config)
     except KeyboardInterrupt:
         print()

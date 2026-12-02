@@ -14,6 +14,7 @@ Bring your own OpenAI-compatible provider, local or hosted.
 
 - Sway, foot, jq, Bash, Python 3.11+
 - An OpenAI-compatible chat completions endpoint and an available model
+- Optional: [Glow](https://github.com/charmbracelet/glow) for Markdown rendering
 
 No Python packages, agent framework, or cloud account required for local models.
 
@@ -22,10 +23,11 @@ No Python packages, agent framework, or cloud account required for local models.
 From your checkout:
 
 ```bash
-mkdir -p ~/.local/bin ~/.config/sway-ask
-ln -s "$PWD/bin/sway-ask" ~/.local/bin/sway-ask
-cp config.example.toml ~/.config/sway-ask/config.toml
+bash install.sh
 ```
+
+The installer copies the launchers to `~/.local/bin` and preserves any existing
+provider config. It prints the binding without editing your Sway config.
 
 Edit the config to select your endpoint and model. The example uses Ollama on
 localhost; install/start Ollama and run `ollama pull llama3.2` first if using it.
@@ -38,7 +40,6 @@ bindsym $mod+Shift+a exec $HOME/.local/bin/sway-ask
 ```
 
 Replace any existing binding for that shortcut, then run `swaymsg reload`.
-Keep the checkout in place: the symlink uses the chat script alongside the launcher.
 
 For hosted providers, expose `SWAY_ASK_API_KEY` to your Sway session.
 Exporting it in a terminal only affects commands launched from that terminal,
@@ -49,7 +50,7 @@ For a quick terminal test without saving a key in shell history:
 read -rsp 'API key: ' SWAY_ASK_API_KEY; echo; export SWAY_ASK_API_KEY; ./bin/sway-ask
 ```
 
-You can also run `./bin/sway-ask-chat` directly without Sway or foot.
+You can also run `~/.local/bin/sway-ask-chat` directly without Sway or foot.
 
 ## Provider configuration
 
@@ -66,20 +67,31 @@ Set `provider` to a display label. If omitted, the endpoint host is shown.
 Both **provider and model** appear in the chat header.
 Model availability and permissions depend on your provider.
 There is no automatic provider fallback.
+Hosted providers use API keys; signing in to ChatGPT or another provider's
+consumer app is not supported.
 
 ## Chat commands
+
+Enter `/` to show the command menu. Type a command prefix and press Tab to complete it.
 
 - `/system-prompt Be brief. Use short bullet points.` changes reply instructions.
 - `/system-prompt` shows the current instructions.
 - `/system-prompt --clear` removes them.
+- `/reasoning` toggles reasoning; `/reasoning on` and `/reasoning off` set it explicitly.
 
 Commands are handled locally, not sent as user messages. Instructions are sent
 as a system message on each subsequent request. Changes apply only to the
 current session; set `system_prompt` in the config for a persistent default.
 They guide the model, not guarantee its behavior.
 
+Reasoning control is opt-in per model. Set `reasoning_control = "chat_template_kwargs"`
+for SAIA models supporting `enable_thinking`, or `"reasoning_effort"` for endpoints
+and models that accept both `none` and `low`. With either option, reasoning starts
+off in each new chat. Without one, the provider's default behavior is unchanged.
+
 An empty line, Ctrl+D, or Ctrl+C exits. Up/down recalls input for this session.
-Responses are plain text (Markdown is not rendered).
+Replies render as Markdown in interactive terminals if Glow is installed.
+Otherwise they are printed as plain text.
 Failed requests don't enter the conversation history.
 
 ## Privacy and limits
@@ -100,7 +112,7 @@ options and agent/tool calls are not supported.
 ## Checks
 
 ```bash
-bash -n bin/sway-ask
+bash -n bin/sway-ask && bash -n install.sh
 python3 -m unittest discover -s tests -v
 ```
 
