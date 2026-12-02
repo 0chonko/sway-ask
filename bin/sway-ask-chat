@@ -3,30 +3,98 @@ import argparse
 import json
 import os
 from pathlib import Path
-import readline
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 
-COMMANDS = ("/system-prompt", "/reasoning")
+COMMANDS = {
+    "/system-prompt": "View or change reply instructions",
+    "/connect": "Set up or switch providers",
+    "/reasoning": "Toggle reasoning for this chat",
+}
+TERMINAL_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+PROVIDERS = {
+    "OpenAI": "https://api.openai.com/v1",
+    "OpenRouter": "https://openrouter.ai/api/v1",
+    "Groq": "https://api.groq.com/openai/v1",
+    "Together AI": "https://api.together.xyz/v1",
+    "Ollama": "http://localhost:11434/v1",
+    "LM Studio": "http://localhost:1234/v1",
+    "Custom": "",
+}
 
 
-def complete_command(text, state):
-    if readline.get_begidx() == 0 and text.startswith("/"):
-        matches = [command + " " for command in COMMANDS if command.startswith(text)]
-        if state < len(matches):
-            return matches[state]
-    return None
+def command_matches(text, choices=COMMANDS):
+    if text.startswith("/"):
+        yield from (choice for choice in choices if choice.lower().startswith(text.lower()))
+
+
+def interactive_prompt(choices=COMMANDS):
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.completion import Completer, Completion
+    from prompt_toolkit.filters import Condition, has_completions
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.styles import Style
+
+    class SlashCompleter(Completer):
+        def get_completions(self, document, complete_event):
+            if document.is_cursor_at_the_end:
+                for command in command_matches(document.text, choices):
+                    yield Completion(command + " ", start_position=-len(document.text),
+                                     display=command, display_meta=choices[command])
+
+    keys = KeyBindings()
+    session = PromptSession(
+        [("class:composer", "Ask › ")],
+        completer=SlashCompleter(), key_bindings=keys, erase_when_done=True,
+        reserve_space_for_menu=len(choices) + 1,
+        bottom_toolbar=" / Commands    Ctrl+D Close ",
+        style=Style.from_dict({"composer": "ansicyan bold", "bottom-toolbar": "noreverse dim"}),
+    )
+
+    @Condition
+    def in_command():
+        buffer = session.default_buffer
+        text = buffer.text
+        return (buffer.document.is_cursor_at_the_end and text.startswith("/")
+                and not any(char.isspace() for char in text))
+
+    @keys.add("enter", filter=has_completions)
+    @keys.add("tab", filter=in_command | has_completions)
+    def select_command(event):
+        buffer = event.current_buffer
+        state = buffer.complete_state
+        if state and state.completions:
+            buffer.apply_completion(state.current_completion or state.completions[0])
+        else:
+            completion = next(session.completer.get_completions(buffer.document, None), None)
+            if completion:
+                buffer.apply_completion(completion)
+
+    @keys.add("escape", filter=has_completions)
+    def dismiss(event):
+        event.current_buffer.cancel_completion()
+
+    @keys.add("backspace", filter=in_command | has_completions)
+    def refilter(event):
+        buffer = event.current_buffer
+        buffer.cancel_completion()
+        buffer.delete_before_cursor()
+        if next(command_matches(buffer.text, choices), None):
+            buffer.start_completion()
+
+    return session
 
 
 def render_reply(answer, glow):
-    answer = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", answer)
+    answer = TERMINAL_CONTROLS.sub("", answer)
     if glow:
         width = shutil.get_terminal_size().columns
         try:
@@ -41,9 +109,55 @@ def render_reply(answer, glow):
     print(answer)
 
 
+def config_dir():
+    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "sway-ask"
+
+
+def setup():
+    from prompt_toolkit import PromptSession
+
+    pick = interactive_prompt({f"/{name}": url for name, url in PROVIDERS.items()})
+    prompt = PromptSession().prompt
+    print("Sway Ask setup · Choose a provider. Enter inserts, Enter again confirms.")
+    while True:
+        provider = pick.prompt("Provider › ", default="/",
+                               pre_run=pick.default_buffer.start_completion).strip().removeprefix("/")
+        if provider in PROVIDERS:
+            break
+    while True:
+        base_url = prompt("Base URL › ", default=PROVIDERS[provider]).strip().rstrip("/")
+        url = urlsplit(base_url)
+        if url.scheme in ("http", "https") and url.hostname and not url.username and not (
+            url.password or url.query or url.fragment
+        ) and (url.scheme == "https" or url.hostname in ("localhost", "127.0.0.1", "::1")):
+            break
+        print("Use an HTTPS API base URL, or HTTP on localhost.")
+    model = ""
+    while not model:
+        model = prompt("Model ID › ").strip()
+    key = prompt("API key (blank to use the environment or no key) › ", is_password=True).strip()
+    directory = config_dir()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = directory / "config.toml"
+    previous = tomllib.loads(path.read_text()) if path.exists() else {}
+    settings = {"provider": provider, "base_url": base_url, "model": model}
+    if "system_prompt" in previous:
+        settings["system_prompt"] = previous["system_prompt"]
+    if (previous.get("base_url"), previous.get("model")) == (base_url, model):
+        if "reasoning_control" in previous:
+            settings["reasoning_control"] = previous["reasoning_control"]
+    if key:
+        with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as file:
+            json.dump({base_url: key}, file)
+        os.replace(file.name, directory / "credentials.json")
+    else:
+        (directory / "credentials.json").unlink(missing_ok=True)
+    path.write_text("".join(f"{name} = {json.dumps(value, ensure_ascii=False)}\n"
+                            for name, value in settings.items()))
+
+
 def load_config():
-    path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    path /= "sway-ask/config.toml"
+    path = config_dir() / "config.toml"
     with path.open("rb") as f:
         config = tomllib.load(f)
     for key in ("base_url", "model"):
@@ -63,8 +177,10 @@ def load_config():
 def request_reply(config, messages, reasoning=False):
     headers = {"Content-Type": "application/json"}
     key = os.environ.get("SWAY_ASK_API_KEY")
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
+    if not key:
+        credentials = config_dir() / "credentials.json"
+        if credentials.exists():
+            key = json.loads(credentials.read_text()).get(config["base_url"].rstrip("/"))
     payload = {"model": config["model"], "messages": messages}
     if config.get("reasoning_control") == "chat_template_kwargs":
         payload["chat_template_kwargs"] = {"enable_thinking": reasoning}
@@ -75,6 +191,8 @@ def request_reply(config, messages, reasoning=False):
         data=json.dumps(payload).encode(),
         headers=headers,
     )
+    if key:
+        request.add_unredirected_header("Authorization", f"Bearer {key}")
     with urlopen(request, timeout=180) as response:
         data = json.load(response)
     try:
@@ -100,27 +218,59 @@ def handle_command(line, system_prompt):
     return system_prompt
 
 
-def chat(config):
+def chat(config, read_line=None):
+    interactive = read_line is not None
     provider = config.get("provider") or urlsplit(config["base_url"]).netloc
-    print(f"Sway Ask · {provider} / {config['model']}")
-    print("/ for commands · Ctrl+D to exit")
+    if interactive:
+        print(f"\x1b[1mSway Ask\x1b[0m\n\x1b[2m{provider} / {config['model']}\x1b[0m")
+    else:
+        print(f"Sway Ask · {provider} / {config['model']}")
+        print("/ for commands · Ctrl+D to exit")
     glow = shutil.which("glow") if sys.stdout.isatty() else None
     system_prompt = config.get("system_prompt", "")
     reasoning = False
     history = []
     while True:
         try:
-            line = input("\nyou> ").strip()
+            print()
+            line = (read_line() if interactive else input("you> ")).strip()
         except EOFError:
             print()
             break
         if not line:
             break
+        if interactive:
+            if line.startswith("/"):
+                print(f"\x1b[2m›\x1b[0m {TERMINAL_CONTROLS.sub('', line)}")
+            else:
+                width = min(shutil.get_terminal_size().columns, 72)
+                print(f"\x1b[2m{'─' * width}\x1b[0m\n\x1b[1;36mYou\x1b[0m")
+                print(TERMINAL_CONTROLS.sub("", line))
         if line == "/":
             print("Commands:\n  /system-prompt [text | --clear] — view or change reply instructions")
             print("  /reasoning [on | off] — toggle reasoning for this chat")
+            print("  /connect — set up or switch providers")
             continue
         command, *args = line.split(maxsplit=1)
+        if command == "/connect":
+            if args:
+                print("Usage: /connect")
+            elif not interactive:
+                print("/connect requires an interactive terminal.")
+            else:
+                try:
+                    setup()
+                    config = load_config()
+                except (EOFError, KeyboardInterrupt):
+                    print("Setup cancelled.")
+                except (OSError, ValueError) as error:
+                    print(f"Setup failed: {error}")
+                else:
+                    system_prompt = config.get("system_prompt", "")
+                    reasoning = False
+                    history.clear()
+                    print(f"Connected to {config['provider']} / {config['model']}. Started a fresh chat.")
+            continue
         if command == "/reasoning":
             if not config.get("reasoning_control"):
                 print("Reasoning control is not configured for this provider/model.")
@@ -138,8 +288,15 @@ def chat(config):
             messages.append({"role": "system", "content": system_prompt})
         messages.extend(history)
         messages.append({"role": "user", "content": line})
+        if interactive:
+            print("\n\x1b[1mAssistant\x1b[0m")
+            print("\x1b[2mWaiting for reply…\x1b[0m", end="", flush=True)
         try:
-            answer = request_reply(config, messages, reasoning)
+            try:
+                answer = request_reply(config, messages, reasoning)
+            finally:
+                if interactive:
+                    print("\r\x1b[K", end="", flush=True)
         except (HTTPError, URLError, OSError, ValueError) as error:
             print(f"Request failed: {error}")
             continue
@@ -147,14 +304,28 @@ def chat(config):
             {"role": "user", "content": line},
             {"role": "assistant", "content": answer},
         ])
-        print()
+        if not interactive:
+            print()
         render_reply(answer, glow)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Chat with your configured AI provider.")
     parser.add_argument("--version", action="version", version="sway-ask 0.1.0")
-    parser.parse_args()
+    parser.add_argument("--setup", action="store_true", help="Configure a provider interactively.")
+    args = parser.parse_args()
+    interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    if args.setup or (interactive and not (config_dir() / "config.toml").exists()):
+        if not interactive:
+            parser.error("--setup requires an interactive terminal")
+        try:
+            setup()
+        except (EOFError, KeyboardInterrupt):
+            return 0
+        except (OSError, ValueError, ImportError) as error:
+            print(f"Setup failed: {error}", file=sys.stderr)
+            input("Press Enter to close.")
+            return 1
     try:
         config = load_config()
     except (OSError, ValueError) as error:
@@ -163,12 +334,17 @@ def main():
             input("Press Enter to close.")
         return 1
     try:
-        if sys.stdin.isatty():
-            readline.set_completer(complete_command)
-            readline.set_completer_delims(" \t")
-            readline.parse_and_bind("bind ^I rl_complete" if getattr(readline, "backend", "") == "editline"
-                                    else "tab: complete")
-        chat(config)
+        read_line = None
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            try:
+                read_line = interactive_prompt().prompt
+            except ModuleNotFoundError as error:
+                if error.name != "prompt_toolkit":
+                    raise
+                print("Install prompt_toolkit for the interactive command menu.", file=sys.stderr)
+                input("Press Enter to close.")
+                return 1
+        chat(config, read_line)
     except KeyboardInterrupt:
         print()
     return 0

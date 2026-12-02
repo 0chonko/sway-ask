@@ -10,5 +10,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - run: python3 -m pip install 'prompt_toolkit>=3,<4'
       - run: bash -n bin/sway-ask && bash -n install.sh
       - run: python3 -m unittest discover -s tests -v

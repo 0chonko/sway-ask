@@ -12,11 +12,14 @@ Bring your own OpenAI-compatible provider, local or hosted.
 
 ## Requirements
 
-- Sway, foot, jq, Bash, Python 3.11+
+- Sway, foot, jq, Bash, Python 3.11+, and `prompt_toolkit` 3.x for the interactive prompt
 - An OpenAI-compatible chat completions endpoint and an available model
 - Optional: [Glow](https://github.com/charmbracelet/glow) for Markdown rendering
 
-No Python packages, agent framework, or cloud account required for local models.
+Install `python3-prompt-toolkit` on Debian, Ubuntu, or Fedora, or
+`python-prompt_toolkit` on Arch. If you use a virtual environment, install
+`prompt_toolkit` there and launch the panel with that Python on `PATH`.
+No agent framework or cloud account required for local models.
 
 ## Quickstart
 
@@ -33,8 +36,11 @@ to select a tag or commit, replace `bash` on the right of the pipe with
 The installer copies the launchers to `~/.local/bin` and preserves any existing
 provider config. It prints the binding without editing your Sway config.
 
-Edit the config to select your endpoint and model. The example uses Ollama on
-localhost; install/start Ollama and run `ollama pull llama3.2` first if using it.
+On first launch, select a provider, confirm its endpoint, enter a model ID, and
+optionally enter an API key. Use arrows to highlight, Enter or Tab to insert,
+and Enter again to confirm. For Claude models, use a compatible gateway such as
+OpenRouter. Use `/connect` in the panel or run `~/.local/bin/sway-ask-chat --setup`
+from a terminal to change providers.
 
 Add these lines to `~/.config/sway/config`:
 
@@ -45,7 +51,10 @@ bindsym $mod+Shift+a exec $HOME/.local/bin/sway-ask
 
 Replace any existing binding for that shortcut, then run `swaymsg reload`.
 
-For hosted providers, expose `SWAY_ASK_API_KEY` to your Sway session.
+The wizard stores a supplied key in a separate owner-only `credentials.json`
+file and uses it only for the chosen base URL. Alternatively, leave the key
+blank and expose `SWAY_ASK_API_KEY` to your Sway session. The environment
+variable takes precedence over a saved key.
 Exporting it in a terminal only affects commands launched from that terminal,
 not hotkeys in an already-running Sway session.
 For a quick terminal test without saving a key in shell history:
@@ -76,12 +85,15 @@ consumer app is not supported.
 
 ## Chat commands
 
-Enter `/` to show the command menu. Type a command prefix and press Tab to complete it.
+Type `/` at the start of the prompt to open the command dropdown. Keep typing to
+filter, use Up/Down to highlight, and press Enter or Tab to insert a command.
+Add any arguments and press Enter to run it. Escape dismisses the dropdown.
 
 - `/system-prompt Be brief. Use short bullet points.` changes reply instructions.
 - `/system-prompt` shows the current instructions.
 - `/system-prompt --clear` removes them.
 - `/reasoning` toggles reasoning; `/reasoning on` and `/reasoning off` set it explicitly.
+- `/connect` reopens provider setup. Completing setup starts a fresh chat; cancelling keeps the current one.
 
 Commands are handled locally, not sent as user messages. Instructions are sent
 as a system message on each subsequent request. Changes apply only to the
