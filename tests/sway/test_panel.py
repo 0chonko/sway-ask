@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import site
 import subprocess
 import tempfile
 import time
@@ -49,8 +50,8 @@ class PanelTest(unittest.TestCase):
             rect = window["rect"]
             if (not window["floating"].endswith("_on")
                     or abs(rect["x"] + rect["width"] - output["x"] - output["width"]) > 24
-                    or abs(rect["width"] - 520) > 24
-                    or abs(rect["height"] - output["height"] * 0.4) > 24
+                    or abs(rect["width"] - min(520, output["width"])) > 24
+                    or abs(rect["height"] - min(output["height"], max(240, output["height"] * 0.4))) > 24
                     or abs(rect["y"] + rect["height"] / 2 - center_y) > 24):
                 return
             return window
@@ -74,9 +75,9 @@ class PanelTest(unittest.TestCase):
                 sway.wait(timeout=5)
 
     @contextmanager
-    def session(self):
+    def session(self, reply=REPLY, *, models=(), pause_placement=False):
         with tempfile.TemporaryDirectory(prefix="sway-ask-ui-") as directory, \
-                chat_stub(REPLY) as (port, requests):
+                chat_stub(reply, models=models) as (port, requests):
             home = Path(directory)
             runtime = home / "run"
             runtime.mkdir(mode=0o700)
@@ -85,12 +86,32 @@ class PanelTest(unittest.TestCase):
                         "WLR_HEADLESS_OUTPUTS": "1", "WLR_RENDERER": "pixman",
                         "WLR_LIBINPUT_NO_DEVICES": "1", "SWAY_ASK_API_KEY": "",
                         "no_proxy": "127.0.0.1"}
+            if site.ENABLE_USER_SITE:
+                # Isolate application config without hiding user-installed dependencies.
+                self.env["PYTHONUSERBASE"] = site.getuserbase()
             for key in ("SWAYSOCK", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY",
                         "FOOT_CONFIG"):
                 self.env.pop(key, None)
             self.env["XDG_CACHE_HOME"] = str(home / "cache")
+            if pause_placement:
+                swaymsg = home / "swaymsg"
+                swaymsg.write_text(
+                    '#!/bin/sh\n'
+                    'case "$*" in *"resize set"*)\n'
+                    '  touch "$XDG_RUNTIME_DIR/placing"\n'
+                    '  while [ ! -e "$XDG_RUNTIME_DIR/place" ]; do sleep 0.02; done;;\n'
+                    'esac\n'
+                    'exec "$REAL_SWAYMSG" "$@"\n'
+                )
+                swaymsg.chmod(0o755)
+                self.env["REAL_SWAYMSG"] = shutil.which("swaymsg")
+                self.env["PATH"] = f"{home}:{self.env['PATH']}"
             with self.compositor(home, runtime, port):
-                yield requests
+                try:
+                    yield requests
+                finally:
+                    if pause_placement:
+                        (runtime / "place").touch()
 
     @contextmanager
     def compositor(self, home, runtime, port):
@@ -148,6 +169,30 @@ class PanelTest(unittest.TestCase):
 
     def closed(self):
         self.wait_for("panel to close", lambda: not self.windows("sway-ask"))
+
+    def test_panel_is_hidden_before_placement(self):
+        with self.session(pause_placement=True):
+            runtime = Path(self.env["XDG_RUNTIME_DIR"])
+            before, during, after = (runtime / f"{frame}.png" for frame in ("before", "during", "after"))
+            self.run_command("grim", before)
+            self.launch()
+            self.wait_for("launcher to reach placement", (runtime / "placing").exists)
+            self.run_command("grim", during)
+            self.assertTrue(before.read_bytes() == during.read_bytes(), "Unpositioned panel is visible")
+            (runtime / "place").touch()
+            self.panel_on({"x": 0, "width": 1920, "height": 1080}, 540)
+            self.run_command("grim", after)
+            self.assertTrue(before.read_bytes() != after.read_bytes(), "Positioned panel is still hidden")
+
+    def test_hotkey_can_close_panel_while_opening(self):
+        with self.session(pause_placement=True):
+            runtime = Path(self.env["XDG_RUNTIME_DIR"])
+            self.launch()
+            self.wait_for("launcher to reach placement", (runtime / "placing").exists)
+            self.launch()
+            (runtime / "place").touch()
+            self.closed()
+            self.open_primary()
 
     def test_hotkey_and_session_reset(self):
         with self.session() as requests:
@@ -226,8 +271,12 @@ class PanelTest(unittest.TestCase):
         with self.session():
             self.check_secondary_output()
 
-    def check_secondary_output(self):
-        for command in ("create_output", "output HEADLESS-2 resolution 1280x1024 position -1280 0",
+    def test_scaled_output_placement_near_floating_window(self):
+        with self.session():
+            self.check_secondary_output(scale=2, floating=True)
+
+    def check_secondary_output(self, scale=1, floating=False):
+        for command in ("create_output", f"output HEADLESS-2 resolution 1280x1024 scale {scale} position -1280 0",
                         "focus output HEADLESS-2", "exec foot --app-id=sway-test-anchor sleep 60"):
             self.assertEqual(self.ipc(command), [{"success": True}])
         self.wait_for("anchor window", lambda: self.windows("sway-test-anchor"))
@@ -236,8 +285,20 @@ class PanelTest(unittest.TestCase):
                          [{"success": True}])
         self.wait_for("neighbor window", lambda: self.windows("sway-test-neighbor"))
         self.assertEqual(self.ipc("[app_id=sway-test-anchor] focus"), [{"success": True}])
+        if floating:
+            self.assertEqual(self.ipc("floating enable"), [{"success": True}])
+            self.wait_for("floating anchor", lambda: self.windows("sway-test-anchor")[0]["type"]
+                          == "floating_con")
+            self.assertEqual(self.ipc("resize set 200 200"), [{"success": True}])
+            self.wait_for("resized anchor", lambda: self.windows("sway-test-anchor")[0]["rect"]["width"]
+                          == 200)
+            self.assertEqual(self.ipc("move absolute position -1260 20"), [{"success": True}])
+            self.wait_for("moved anchor", lambda: self.windows("sway-test-anchor")[0]["rect"]["x"]
+                          == -1260)
         anchor = self.windows("sway-test-anchor")[0]["rect"]
-        self.assertLess(anchor["height"], 1024)
+        output = next(o["rect"] for o in self.ipc(query="get_outputs") if o["name"] == "HEADLESS-2")
+        self.assertLess(anchor["height"], output["height"])
+        panel_height = max(240, output["height"] * 0.4)
+        center = max(output["y"] + panel_height / 2, anchor["y"] + anchor["height"] / 2)
         self.launch()
-        self.panel_on({"x": -1280, "width": 1280, "height": 1024},
-                      anchor["y"] + anchor["height"] / 2)
+        self.panel_on(output, center)

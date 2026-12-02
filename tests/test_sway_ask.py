@@ -349,20 +349,25 @@ class InstallerTests(unittest.TestCase):
             curl = home / "curl"
             curl.write_text(
                 '#!/bin/sh\n'
-                'test "$2" = https://github.com/0chonko/sway-ask/archive/test-ref.tar.gz || exit 1\n'
+                'test "$2" = "https://github.com/0chonko/sway-ask/archive/$EXPECTED_REF.tar.gz" || exit 1\n'
                 'cat "$HOME/source.tar.gz"\n'
             )
             curl.chmod(0o755)
             env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": str(home / "config"),
-                   "PATH": f"{home}:{os.environ['PATH']}", "SWAY_ASK_REF": "test-ref"}
-            subprocess.run(["bash"], input=(ROOT / "install.sh").read_bytes(),
-                           cwd=home, env=env, capture_output=True, check=True)
-            self.assertTrue((home / ".local/bin/sway-ask").is_file())
+                   "PATH": f"{home}:{os.environ['PATH']}"}
+            env.pop("SWAY_ASK_REF", None)
+            for ref in ("v0.1.0", "test-ref"):
+                with self.subTest(ref=ref):
+                    if ref == "test-ref":
+                        env["SWAY_ASK_REF"] = ref
+                    subprocess.run(["bash"], input=(ROOT / "install.sh").read_bytes(),
+                                   cwd=home, env={**env, "EXPECTED_REF": ref}, capture_output=True, check=True)
+                    self.assertTrue((home / ".local/bin/sway-ask").is_file())
             self.assertFalse((home / "config/sway-ask/config.toml").exists())
 
 
 class LauncherTests(unittest.TestCase):
-    def run_launcher(self, rect, focused, existing=False):
+    def run_launcher(self, rect, focused, existing=False, calls=1):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             (path / "swaymsg").write_text("""#!/usr/bin/env bash
@@ -370,7 +375,7 @@ case "$*" in
   '-t get_outputs') printf '%s\\n' "$OUTPUTS" ;;
   '-t get_tree')
     if [[ -e "$READY" ]]; then
-      printf '{"app_id":"sway-ask"}\\n'
+      printf '{"app_id":"sway-ask","visible":false}\\n'
     else
       printf '%s\\n' "$TREE"
     fi ;;
@@ -379,25 +384,28 @@ esac
 """)
             (path / "foot").write_text("""#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"$LOG"
+sleep 0.1
 touch "$READY"
 """)
             for name in ("swaymsg", "foot"):
                 (path / name).chmod(0o755)
             if existing:
                 (path / "ready").touch()
-            result = subprocess.run(
-                ["bash", str(ROOT / "bin/sway-ask")], capture_output=True, text=True,
-                env={
-                    **os.environ,
-                    "PATH": f"{path}:{os.environ['PATH']}",
-                    "OUTPUTS": json.dumps([{"focused": True, "rect": rect}]),
-                    "TREE": json.dumps({"focused": True, "type": "con", "rect": focused}),
-                    "LOG": str(path / "log"),
-                    "READY": str(path / "ready"),
-                },
-                timeout=10,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
+            env = {
+                **os.environ,
+                "PATH": f"{path}:{os.environ['PATH']}",
+                "XDG_RUNTIME_DIR": directory,
+                "OUTPUTS": json.dumps([{"focused": True, "rect": rect}]),
+                "TREE": json.dumps({"focused": True, "type": "con", "rect": focused}),
+                "LOG": str(path / "log"),
+                "READY": str(path / "ready"),
+            }
+            processes = [subprocess.Popen(["bash", ROOT / "bin/sway-ask"],
+                                          stderr=subprocess.PIPE, text=True, env=env)
+                         for _ in range(calls)]
+            for process in processes:
+                _, error = process.communicate(timeout=10)
+                self.assertEqual(process.returncode, 0, error)
             return (path / "log").read_text()
 
     def test_open_on_negative_origin_monitor(self):
@@ -405,7 +413,8 @@ touch "$READY"
             {"x": -1920, "y": 0, "width": 1920, "height": 1080},
             {"y": 100, "height": 600},
         )
-        self.assertIn("floating enable, resize set 520 432", output)
+        self.assertIn("scratchpad show, floating disable, floating enable, "
+                      "resize set 520 432, move absolute position 0 184", output)
         self.assertIn("move absolute position -520 184", output)
         self.assertIn(str(ROOT / "bin/sway-ask-chat"), output)
 
@@ -420,6 +429,12 @@ touch "$READY"
     def test_toggle_only_closes_existing_panel(self):
         output = self.run_launcher({}, {}, existing=True)
         self.assertEqual(output.strip(), '[app_id="sway-ask"] kill')
+
+    def test_concurrent_toggles_open_only_one_panel(self):
+        output = self.run_launcher({"x": 0, "y": 0, "width": 1920, "height": 1080},
+                                   {"y": 0, "height": 1080}, calls=2)
+        self.assertEqual(output.count("--app-id=sway-ask"), 1)
+        self.assertTrue(output.rstrip().endswith('[app_id="sway-ask"] kill'))
 
 
 if __name__ == "__main__":

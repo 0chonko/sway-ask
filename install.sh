@@ -8,7 +8,7 @@ else
     printf 'Install curl or run bash install.sh from a checkout.\n' >&2
     exit 1
   fi
-  ref="${SWAY_ASK_REF:-main}"
+  ref="${SWAY_ASK_REF:-v0.1.0}"
   tmp=$(mktemp -d)
   trap 'rm -rf -- "$tmp"' EXIT
   if ! curl -fsSL "https://github.com/0chonko/sway-ask/archive/$ref.tar.gz" | tar -xz -C "$tmp"; then
@@ -25,7 +25,7 @@ install -m 755 bin/sway-ask bin/sway-ask-chat "$bin_dir/"
 printf 'Installed in %s\nAdd to your Sway config, then open the panel to set up a provider:\n\n' \
   "$bin_dir"
 cat <<'EOF'
-for_window [app_id="sway-ask"] floating enable, border pixel 2
+for_window [app_id="sway-ask"] floating enable, border pixel 2, move scratchpad
 bindsym $mod+Shift+a exec $HOME/.local/bin/sway-ask
 EOF
 

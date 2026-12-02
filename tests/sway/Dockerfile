@@ -1,7 +1,7 @@
 FROM debian:trixie-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        foot fonts-dejavu-mono grim jq python3 python3-prompt-toolkit sway wtype \
+        foot fonts-dejavu-mono grim jq python3 python3-prompt-toolkit sway util-linux wtype \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src

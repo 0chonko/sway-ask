@@ -12,9 +12,12 @@ case "${1:-}" in
   *) printf 'Unknown argument: %s\n' "$1" >&2; exit 1 ;;
 esac
 
-for cmd in swaymsg jq foot python3; do
+for cmd in swaymsg jq foot python3 flock; do
   command -v "$cmd" >/dev/null || { printf 'Missing dependency: %s\n' "$cmd" >&2; exit 1; }
 done
+
+exec 9>"${XDG_RUNTIME_DIR:-/run/user/$UID}/sway-ask.lock"
+flock 9
 
 if swaymsg -t get_tree | jq -e '.. | objects | select(.app_id == "sway-ask")' >/dev/null; then
   swaymsg '[app_id="sway-ask"] kill' >/dev/null
@@ -25,7 +28,7 @@ read -r ox oy ow oh < <(swaymsg -t get_outputs | jq -r '
   .[] | select(.focused) | .rect | "\(.x) \(.y) \(.width) \(.height)"
 ')
 read -r fy fh < <(swaymsg -t get_tree | jq -r '
-  (first(.. | objects | select(.focused and .type == "con"))
+  (first(.. | objects | select(.focused and (.type == "con" or .type == "floating_con")))
     // {rect: {y: 0, height: 0}})
   | .rect | "\(.y) \(.height)"
 ')
@@ -45,22 +48,25 @@ start_x=$((ox + ow))
 script_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 foot --app-id=sway-ask --title='Sway Ask' \
   --window-size-pixels="${pw}x${ph}" \
-  python3 "$script_dir/sway-ask-chat" &
+  python3 "$script_dir/sway-ask-chat" 9>&- &
 
-ready=false
 for _ in {1..50}; do
-  if swaymsg -t get_tree | jq -e '.. | objects | select(.app_id == "sway-ask")' >/dev/null; then
-    ready=true
+  if visible=$(swaymsg -t get_tree | jq -er '
+    .. | objects | select(.app_id == "sway-ask") | .visible | tostring
+  '); then
     break
   fi
   sleep 0.02
 done
-if [[ "$ready" != true ]]; then
+if [[ -z "$visible" ]]; then
   printf 'Chat window did not appear.\n' >&2
   exit 1
 fi
 
-swaymsg "[app_id=\"sway-ask\"] floating enable, resize set ${pw} ${ph}, move absolute position ${start_x} ${final_y}" >/dev/null
+show=
+# Re-float the window to remove it from the scratchpad without showing it centered.
+[[ "$visible" == false ]] && show='scratchpad show, floating disable, '
+swaymsg "[app_id=\"sway-ask\"] ${show}floating enable, resize set ${pw} ${ph}, move absolute position ${start_x} ${final_y}" >/dev/null
 for i in {1..12}; do
   x=$((start_x + (final_x - start_x) * i / 12))
   swaymsg "[app_id=\"sway-ask\"] move absolute position ${x} ${final_y}" >/dev/null

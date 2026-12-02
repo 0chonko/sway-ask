@@ -6,13 +6,15 @@ A small AI chat panel for Sway. Slides in at the right edge of the focused
 monitor, near your active window. Press the same hotkey to close it.
 Bring your own OpenAI-compatible provider, local or hosted.
 
-![Sway Ask slides in on an empty desktop, sets a system prompt, answers a question, and closes.](docs/demo.gif)
+![Sway Ask slides in, opens the slash menu, sets a system prompt, answers a question, and closes.](docs/demo.gif)
 
-`Super+Shift+A` opens and closes the panel. Recorded in Sway with a local demo endpoint.
+`Super+Shift+A` opens and closes the panel. Recorded in Sway with a local stub.
+More demos: [reasoning and model switching](docs/reasoning.gif) ·
+[switching saved profiles](docs/profiles.gif).
 
 ## Requirements
 
-- Sway, foot, jq, Bash, Python 3.11+, and `prompt_toolkit` 3.x for the interactive prompt
+- Sway, foot, jq, Bash, `flock` (util-linux), Python 3.11+, and `prompt_toolkit` 3.x
 - An OpenAI-compatible chat completions endpoint and an available model
 - Optional: [Glow](https://github.com/charmbracelet/glow) for Markdown rendering
 
@@ -23,15 +25,15 @@ No agent framework or cloud account required for local models.
 
 ## Quickstart
 
-Run from any directory (no checkout or `sudo` needed):
+Once `v0.1.0` is published, run from any directory (no checkout or `sudo` needed):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/v0.1.0/install.sh | SWAY_ASK_REF=v0.1.0 bash
 ```
 
-The download requires `curl`, `tar`, and Bash. It installs from `main` by default;
-to select a tag or commit, replace `bash` on the right of the pipe with
-`SWAY_ASK_REF=YOUR_REF bash`. From a checkout, run `bash install.sh` instead.
+The download requires `curl`, `tar`, and Bash. To install another version, change
+the ref in both places. Before the tag is published, install from a checkout
+with `bash install.sh`.
 
 The installer copies the launchers to `~/.local/bin` and preserves any existing
 provider config. It prints the binding without editing your Sway config.
@@ -45,33 +47,14 @@ to manage saved profiles.
 Add these lines to `~/.config/sway/config`:
 
 ```text
-for_window [app_id="sway-ask"] floating enable, border pixel 2
+for_window [app_id="sway-ask"] floating enable, border pixel 2, move scratchpad
 bindsym $mod+Shift+a exec $HOME/.local/bin/sway-ask
 ```
 
-Replace any existing binding for that shortcut, then run `swaymsg reload`.
-
-The wizard stores a supplied key in the owner-only profile file and uses it
-only for that API base URL. Alternatively, set `SWAY_ASK_API_KEY` and
-`SWAY_ASK_API_KEY_BASE_URL`. The environment key overrides the saved key only
-when the URL matches. A key without a matching URL is ignored.
-For a quick test without saving a key in shell history (use your profile's URL):
-
-```bash
-read -rsp 'API key: ' SWAY_ASK_API_KEY; echo; SWAY_ASK_API_KEY="$SWAY_ASK_API_KEY" SWAY_ASK_API_KEY_BASE_URL=https://api.openai.com/v1 ~/.local/bin/sway-ask-chat; unset SWAY_ASK_API_KEY
-```
-
-For the hotkey to see these variables, set them in the Sway session environment
-before starting Sway. The chat command above works without Sway or foot.
+Replace any existing Sway Ask rule and any binding for that shortcut, then run
+`swaymsg reload`. The scratchpad rule hides the panel until the slide-in starts.
 
 ## Provider configuration
-
-Profiles live in `profiles.json` under `$XDG_CONFIG_HOME/sway-ask` (default:
-`~/.config/sway-ask`). Existing `config.toml` and `credentials.json` files are
-read until the first profile save, then left untouched for rollback. Once
-imported, changes to those old files have no effect. If a migrated key is
-cleared in the app, remove the old `credentials.json` too if you no longer
-want that copy on disk.
 
 | Provider | `base_url` | Example `model` |
 |---|---|---|
@@ -83,6 +66,9 @@ Model availability and permissions depend on your provider.
 There is no automatic provider fallback.
 Hosted providers use API keys; signing in to ChatGPT or another provider's
 consumer app is not supported.
+
+See [provider configuration](docs/providers.md) for profile files, environment
+keys, legacy migration, and custom reasoning payloads.
 
 ## Chat commands
 
@@ -106,34 +92,13 @@ Profile and model changes persist and start a fresh chat. Cancelling leaves the
 chat and settings unchanged.
 
 Commands are handled locally, not sent as user messages. Instructions are sent
-as a system message on each subsequent request. Changes apply only to the
-current session; use `/connect --edit` to set a persistent default.
+as a system message on each subsequent request. `/system-prompt` changes only
+the current session; use `/connect --edit` to set a persistent default.
 They guide the model, not guarantee its behavior.
 
-Run `/reasoning check` to look up the current model in OpenRouter's public
-catalog. The lookup downloads the catalog without sending your model ID, chat,
-or API key. An unlisted model or an alias without reasoning metadata reports
-`unknown`.
-
-Leave **Reasoning control** blank in `/connect --edit` to use an automatic
-preset: `reasoning.enabled` for OpenRouter, or `reasoning_effort` for OpenAI
-and Groq's Qwen 3.8 27B. The first toggle checks advertised capability before
-changing the setting. Unknown or unsupported models keep the provider default;
-mandatory reasoning cannot be turned off automatically. Catalog support does
-not guarantee that a different endpoint honors the same parameters.
-For other endpoints or unlisted models, pick a preset only if its fields match
-your model's Chat Completions API. Choose `none` to disable the local toggle.
-
-For another request format, set `reasoning_control` in `config.toml` (before
-profile setup), or edit the corresponding profile in `profiles.json` if it
-already exists. For example, in TOML:
-
-```toml
-reasoning_control = { enable = { enable_thinking = true }, disable = { enable_thinking = false } }
-```
-
-See [example payloads](reasoning-controls.example.toml). `/model` remembers
-explicit controls within the profile; changing the endpoint clears them.
+`/reasoning check` looks up model support in OpenRouter's public catalog
+without sending your model ID, chat, or API key. Some providers need an
+[explicit reasoning preset](docs/providers.md#reasoning-controls).
 
 An empty line, Ctrl+D, or Ctrl+C exits. Up/down recalls input for this session.
 Replies render as Markdown in interactive terminals if Glow is installed.
@@ -163,35 +128,10 @@ Sway config lines you added above and run `swaymsg reload`. If you also want
 to remove saved profiles and any legacy credentials, delete the `sway-ask`
 directory under `${XDG_CONFIG_HOME:-$HOME/.config}`.
 
-## Checks
+## Development
 
-```bash
-bash -n bin/sway-ask && bash -n install.sh
-python3 -m unittest discover -s tests -v
-```
-
-The standard suite includes PTY tests for the slash command dropdown,
-input recall, turn separators and role labels, the shortcut footer, and
-recovery from a provider error.
-
-Run the Sway UI suite in a fresh Docker container, or locally as a non-root
-user with `sway`, `foot`, `jq`, `python3`, `prompt_toolkit`, `wtype`, `grim`,
-and a monospace font:
-
-```bash
-bash tests/sway/run.sh
-bash tests/sway/run.sh --local
-```
-
-The suite uses isolated headless Sway sessions and a local chat stub. It
-checks the hotkey, focus and placement on two outputs, terminal exit keys,
-and conversation reset on reopening. No API key, GPU, or running desktop
-is needed. On failure, look in `sway-test-artifacts/` for per-test logs and
-screenshots. GitHub Actions runs the container suite.
-
-Before tagging a release, also check placement on a scaled physical output.
-When the focused window is floating, the panel currently centers on the output
-rather than the window.
+See [development notes](docs/development.md) for internals, troubleshooting,
+test commands, and how to regenerate the demos.
 
 ## License
 
