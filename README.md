@@ -20,11 +20,15 @@ No Python packages, agent framework, or cloud account required for local models.
 
 ## Quickstart
 
-From your checkout:
+Run from any directory (no checkout or `sudo` needed):
 
 ```bash
-bash install.sh
+curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/main/install.sh | bash
 ```
+
+The download requires `curl`, `tar`, and Bash. It installs from `main` by default;
+to select a tag or commit, replace `bash` on the right of the pipe with
+`SWAY_ASK_REF=YOUR_REF bash`. From a checkout, run `bash install.sh` instead.
 
 The installer copies the launchers to `~/.local/bin` and preserves any existing
 provider config. It prints the binding without editing your Sway config.

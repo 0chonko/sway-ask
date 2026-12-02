@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -193,6 +194,44 @@ class IntegrationTests(unittest.TestCase):
             [payload["chat_template_kwargs"]["enable_thinking"] for _, payload in requests],
             [False, True, False],
         )
+
+
+class InstallerTests(unittest.TestCase):
+    def test_checkout_install_preserves_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": str(home / "config")}
+            config = home / "config/sway-ask/config.toml"
+            command = ["bash", str(ROOT / "install.sh")]
+            subprocess.run(command, cwd=home, env=env, capture_output=True, check=True)
+            for name in ("sway-ask", "sway-ask-chat"):
+                launcher = home / ".local/bin" / name
+                self.assertEqual(launcher.read_bytes(), (ROOT / "bin" / name).read_bytes())
+                self.assertTrue(os.access(launcher, os.X_OK))
+            self.assertEqual(config.read_bytes(), (ROOT / "config.example.toml").read_bytes())
+            config.write_text("# custom config\n")
+            subprocess.run(command, cwd=home, env=env, capture_output=True, check=True)
+            self.assertEqual(config.read_text(), "# custom config\n")
+
+    def test_stdin_install_downloads_selected_ref(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            with tarfile.open(home / "source.tar.gz", "w:gz") as archive:
+                for path in ("bin/sway-ask", "bin/sway-ask-chat", "config.example.toml"):
+                    archive.add(ROOT / path, arcname=f"sway-ask-test-ref/{path}")
+            curl = home / "curl"
+            curl.write_text(
+                '#!/bin/sh\n'
+                'test "$2" = https://github.com/0chonko/sway-ask/archive/test-ref.tar.gz || exit 1\n'
+                'cat "$HOME/source.tar.gz"\n'
+            )
+            curl.chmod(0o755)
+            env = {**os.environ, "HOME": directory, "XDG_CONFIG_HOME": str(home / "config"),
+                   "PATH": f"{home}:{os.environ['PATH']}", "SWAY_ASK_REF": "test-ref"}
+            subprocess.run(["bash"], input=(ROOT / "install.sh").read_bytes(),
+                           cwd=home, env=env, capture_output=True, check=True)
+            self.assertTrue((home / ".local/bin/sway-ask").is_file())
+            self.assertTrue((home / "config/sway-ask/config.toml").is_file())
 
 
 class LauncherTests(unittest.TestCase):
