@@ -1,6 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import time
@@ -10,13 +11,13 @@ from tests.sway.test_panel import PanelTest, ROOT
 
 
 def quick_chat(panel, requests):
+    time.sleep(0.7)
     panel.open_primary()
-    panel.run_command("wtype", "-s", "400", "/sys", "-s", "900", "-k", "Return")
-    panel.type_line("One sentence, please.")
-    panel.type_line("What does Sway do?")
+    question = "How do I see Git's last 5 commits on one line each?"
+    panel.run_command("wtype", "-s", "300", "-d", "30", question, "-s", "300", "-k", "Return")
     _, payload = requests.get(timeout=5)
-    assert payload["messages"][0]["content"] == "One sentence, please."
-    time.sleep(2)
+    assert payload["messages"][-1] == {"role": "user", "content": question}
+    time.sleep(2.6)
     panel.launch()
     panel.closed()
 
@@ -48,7 +49,8 @@ def profiles(panel, requests):
 
 
 def record(panel, requests, scene, destination):
-    fps = 12
+    fps = 24 if scene is quick_chat else 12
+    region = "840,284 1080x512" if scene is quick_chat else "1200,300 720x480"
     with tempfile.TemporaryDirectory(prefix="sway-ask-demo-") as directory:
         frames = Path(directory)
         with ThreadPoolExecutor(max_workers=1) as executor:
@@ -61,8 +63,7 @@ def record(panel, requests, scene, destination):
                     tail = fps if scene is quick_chat else fps * 2
                 else:
                     tail -= 1
-                panel.run_command("grim", "-l", "1", "-g", "1200,300 720x480",
-                                  frames / f"{index:04d}.png")
+                panel.run_command("grim", "-l", "1", "-g", region, frames / f"{index:04d}.png")
                 index += 1
                 deadline += 1 / fps
                 time.sleep(max(0, deadline - time.monotonic()))
@@ -79,7 +80,7 @@ def record(panel, requests, scene, destination):
 def main():
     panel = PanelTest()
     demos = (
-        (quick_chat, "demo", "Sway arranges windows in tiles and lets you control them from the keyboard."),
+        (quick_chat, "demo", "git log -5 --oneline\n\nShows the five latest commits, one per line."),
         (reasoning, "reasoning", "As chlorophyll breaks down, other leaf pigments become visible."),
         (profiles, "profiles", "This is the Offline demo profile."),
     )
@@ -99,9 +100,23 @@ def main():
             foot = legacy.parent.parent / "foot"
             foot.mkdir()
             (foot / "foot.ini").write_text(
-                "font=monospace:size=10\npad=9x7\n[colors]\nbackground=171f24\nforeground=e3e9ec\n"
+                "font=monospace:size=10\npad=9x7\n[colors-dark]\nbackground=171f24\nforeground=e3e9ec\n"
             )
             assert panel.ipc("output HEADLESS-1 bg #2b383e solid_color") == [{"success": True}]
+            if scene is quick_chat:
+                work = foot / "workspace.txt"
+                work.write_text(
+                    "\n  ~/projects/field-notes\n"
+                    "  ────────────────────────────\n\n"
+                    "  $ git status --short\n"
+                    "   M README.md\n"
+                    "   M notes/wayland.md\n\n"
+                    "  $ \n"
+                )
+                panel.ipc(f"exec foot --app-id=demo-workspace tail -n +1 -f {shlex.quote(str(work))}")
+                panel.wait_for("visible workspace", lambda: panel.windows("demo-workspace"))
+                panel.ipc("[app_id=demo-workspace] floating enable, border pixel 2, "
+                          "resize set 760 464, move absolute position 864 308")
             time.sleep(0.3)
             record(panel, requests, scene, ROOT / "docs" / f"{filename}.gif")
 

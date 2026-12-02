@@ -1,16 +1,77 @@
 # Sway Ask
 
-A hotkey, a question, back to work.
+**Ask AI without leaving your Sway workspace.**
 
-A small AI chat panel for Sway. Slides in at the right edge of the focused
-monitor, near your active window. Press the same hotkey to close it.
-Bring your own OpenAI-compatible provider, local or hosted.
+Need a command, a quick explanation, or a second opinion? Press
+<kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> and a chat panel slides in beside
+your work. Ask your question, press the same keys, and pick up where you left off.
+No browser tab, no workspace switch.
 
-![Sway Ask slides in, opens the slash menu, sets a system prompt, answers a question, and closes.](docs/demo.gif)
+[**Try Sway Ask →**](#quickstart) · [See it switch models and profiles](#make-it-yours)
 
-`Super+Shift+A` opens and closes the panel. Recorded in Sway with a local stub.
-More demos: [reasoning and model switching](docs/reasoning.gif) ·
-[switching saved profiles](docs/profiles.gif).
+![Beside an open terminal, Sway Ask slides in, answers a Git question, and closes.](docs/demo.gif)
+
+*Recorded in Sway with a local demo endpoint.*
+
+**Stays on your screen.** The panel opens on the focused monitor, next to the
+window you're using. **Runs with your model.** Use Ollama locally or bring a
+hosted OpenAI-compatible endpoint. **Starts fresh.** Closing the panel clears
+the chat; nothing reads your clipboard or grabs selected text.
+
+## Quickstart
+
+### 1. Install
+
+You'll need Sway, foot, jq, Bash, `flock`, Python 3.11+, and
+`prompt_toolkit` 3.x ([dependency notes](#requirements)).
+
+```bash
+git clone https://github.com/0chonko/sway-ask.git
+cd sway-ask
+bash install.sh
+```
+
+Already cloned? Just run `bash install.sh`. No `sudo` needed: it installs to
+`~/.local/bin` without editing your Sway config or replacing provider settings.
+
+### 2. Bind the hotkey
+
+Add this to `~/.config/sway/config` (or the Sway config you use), then run
+`swaymsg reload`:
+
+```text
+for_window [app_id="sway-ask"] floating enable, border pixel 2, move scratchpad
+bindsym $mod+Shift+a exec $HOME/.local/bin/sway-ask
+```
+
+<details>
+<summary>Use a different shortcut</summary>
+
+The shortcut is set in your Sway config, not in Sway Ask's settings.
+Change `$mod+Shift+a` to any unused shortcut, for example `$mod+F12`. `$mod`
+is the modifier defined in your Sway config (often the Super key). If you
+already have a Sway Ask binding, edit it in place. Save and run `swaymsg reload`.
+The same shortcut opens and closes the panel. Keep the `for_window` rule
+unchanged: it hides the panel until the slide-in starts.
+
+</details>
+
+### 3. Ask something
+
+Press <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> if `$mod` is Super.
+Select a provider with the arrow keys and Enter, confirm its endpoint, and
+enter a model ID and API key if needed. Try
+`How do I see Git's last 5 commits on one line each?`
+
+## Make it yours
+
+| Switch between local and hosted | Pick a model for the question |
+|---|---|
+| ![The profile menu filters saved profiles and switches to Offline.](docs/profiles.gif) | ![Sway Ask enables reasoning, then switches to a quick model.](docs/reasoning.gif) |
+| `/connect` switches saved profiles without leaving the panel. | `/model` switches models. `/reasoning` toggles reasoning where supported. |
+
+Want shorter answers every time? Type `/system-prompt Be brief.` to save that
+preference for the current profile. Type `/` to discover the rest of the commands.
 
 ## Requirements
 
@@ -23,37 +84,6 @@ Install `python3-prompt-toolkit` on Debian, Ubuntu, or Fedora, or
 `prompt_toolkit` there and launch the panel with that Python on `PATH`.
 No agent framework or cloud account required for local models.
 
-## Quickstart
-
-Once `v0.1.0` is published, run from any directory (no checkout or `sudo` needed):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/v0.1.0/install.sh | SWAY_ASK_REF=v0.1.0 bash
-```
-
-The download requires `curl`, `tar`, and Bash. To install another version, change
-the ref in both places. Before the tag is published, install from a checkout
-with `bash install.sh`.
-
-The installer copies the launchers to `~/.local/bin` and preserves any existing
-provider config. It prints the binding without editing your Sway config.
-
-On first launch, select a provider, confirm its endpoint, enter a model ID, and
-optionally enter an API key. Use arrows to highlight a provider and Enter to
-select it. For Claude models, use a compatible gateway such as OpenRouter.
-Use `/connect` in the panel or `~/.local/bin/sway-ask-chat --setup` in a terminal
-to manage saved profiles.
-
-Add these lines to `~/.config/sway/config`:
-
-```text
-for_window [app_id="sway-ask"] floating enable, border pixel 2, move scratchpad
-bindsym $mod+Shift+a exec $HOME/.local/bin/sway-ask
-```
-
-Replace any existing Sway Ask rule and any binding for that shortcut, then run
-`swaymsg reload`. The scratchpad rule hides the panel until the slide-in starts.
-
 ## Provider configuration
 
 | Provider | `base_url` | Example `model` |
@@ -62,7 +92,9 @@ Replace any existing Sway Ask rule and any binding for that shortcut, then run
 | OpenAI | `https://api.openai.com/v1` | `gpt-4.1-mini` |
 | OpenRouter | `https://openrouter.ai/api/v1` | `openai/gpt-4.1-mini` |
 
-Model availability and permissions depend on your provider.
+For Claude models, use a compatible gateway such as OpenRouter. Manage saved
+profiles with `/connect` in the panel or `~/.local/bin/sway-ask-chat --setup`
+in a terminal. Model availability and permissions depend on your provider.
 There is no automatic provider fallback.
 Hosted providers use API keys; signing in to ChatGPT or another provider's
 consumer app is not supported.
