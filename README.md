@@ -1,6 +1,6 @@
 # Sway Ask
 
-**Ask AI without leaving your Sway workspace.**
+**Ask AI without leaving your Wayland workspace.**
 
 Tired of riding shotgun while an agent does the work? Sway Ask gives you a
 second opinion, not an autopilot. Get unstuck, make the call yourself, and
@@ -26,7 +26,7 @@ the chat; nothing reads your clipboard or grabs selected text.
 
 ### 1. Install
 
-You'll need Sway, foot, jq, Bash, `flock`, Python 3.11+, and
+You'll need Sway, Hyprland, or Plasma Wayland, plus foot, Bash, `flock`, Python 3.11+, and
 `prompt_toolkit` 3.x ([dependency notes](#requirements)).
 
 ```bash
@@ -36,9 +36,21 @@ bash install.sh
 ```
 
 Already cloned? Just run `bash install.sh`. No `sudo` needed: it installs to
-`~/.local/bin` without editing your Sway config or replacing provider settings.
+`~/.local/bin` without editing your desktop config or replacing provider settings.
 
 ### 2. Bind the hotkey
+
+On **Hyprland** (tested on 0.57), install `jq` and add this to your Lua config:
+
+```lua
+hl.bind("SUPER + SHIFT + A", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/sway-ask"))
+```
+
+On **Plasma Wayland**, install the Python `dbus` and GObject bindings for `python3`
+(e.g. `python3-dbus` and `python3-gi` on Debian). In System Settings → Keyboard →
+Shortcuts, add a command for `~/.local/bin/sway-ask` using its absolute path.
+
+On **Sway**, install `jq` and configure the binding below.
 
 Add this to `~/.config/sway/config` (or the Sway config you use), then run
 `swaymsg reload`:
@@ -80,7 +92,8 @@ in the active profile, try `/system-prompt Be brief.`
 
 ## Requirements
 
-- Sway, foot, jq, Bash, `flock` (util-linux), Python 3.11+, and `prompt_toolkit` 3.x
+- Sway or Hyprland with `jq`, or Plasma Wayland with Python D-Bus and GObject bindings
+- foot, Bash, `flock` (util-linux), Python 3.11+, and `prompt_toolkit` 3.x
 - An OpenAI-compatible chat completions endpoint and an available model
 - Optional: [Glow](https://github.com/charmbracelet/glow) for Markdown rendering
 
@@ -159,7 +172,8 @@ options and agent/tool calls are not supported.
 
 ## Uninstall
 
-Remove `~/.local/bin/sway-ask` and `~/.local/bin/sway-ask-chat`. Remove the two
+Remove `~/.local/bin/sway-ask`, `~/.local/bin/sway-ask-chat`, and
+`~/.local/bin/sway-ask-kwin`, plus any desktop shortcut you created. On Sway, remove the two
 Sway config lines you added above and run `swaymsg reload`. If you also want
 to remove saved profiles and any legacy credentials, delete the `sway-ask`
 directory under `${XDG_CONFIG_HOME:-$HOME/.config}`.

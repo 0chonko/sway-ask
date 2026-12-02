@@ -3,7 +3,7 @@ set -euo pipefail
 
 case "${1:-}" in
   --help|-h)
-    printf 'Usage: sway-ask\nToggle an AI chat panel on the focused Sway output.\n'
+    printf 'Usage: sway-ask\nToggle an AI chat panel on Sway, Hyprland, or Plasma Wayland.\n'
     exit 0 ;;
   --version)
     printf 'sway-ask 0.1.0\n'
@@ -12,26 +12,64 @@ case "${1:-}" in
   *) printf 'Unknown argument: %s\n' "$1" >&2; exit 1 ;;
 esac
 
-for cmd in swaymsg jq foot python3 flock; do
+desktop=sway
+current_desktop=${XDG_CURRENT_DESKTOP:-}
+case ":${current_desktop,,}:" in
+  *:hyprland:*) desktop=hyprland ;;
+  *:kde:*|*:plasma:*) desktop=plasma ;;
+  *:sway:*) ;;
+  *) [[ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] || desktop=hyprland ;;
+esac
+case "$desktop" in
+  sway) commands=(swaymsg jq) ;;
+  hyprland) commands=(hyprctl jq) ;;
+  plasma) commands=() ;;
+esac
+for cmd in "${commands[@]}" foot python3 flock; do
   command -v "$cmd" >/dev/null || { printf 'Missing dependency: %s\n' "$cmd" >&2; exit 1; }
 done
 
-exec 9>"${XDG_RUNTIME_DIR:-/run/user/$UID}/sway-ask.lock"
+exec 9>"${XDG_RUNTIME_DIR:-/run/user/$UID}/sway-ask${WAYLAND_DISPLAY:+-${WAYLAND_DISPLAY##*/}}.lock"
 flock 9
 
-if swaymsg -t get_tree | jq -e '.. | objects | select(.app_id == "sway-ask")' >/dev/null; then
-  swaymsg '[app_id="sway-ask"] kill' >/dev/null
-  exit 0
+script_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+chat=(foot --app-id=sway-ask --title='Sway Ask')
+if [[ "$desktop" == plasma ]]; then
+  exec python3 "$script_dir/sway-ask-kwin"
 fi
 
-read -r ox oy ow oh < <(swaymsg -t get_outputs | jq -r '
-  .[] | select(.focused) | .rect | "\(.x) \(.y) \(.width) \(.height)"
-')
-read -r fy fh < <(swaymsg -t get_tree | jq -r '
-  (first(.. | objects | select(.focused and (.type == "con" or .type == "floating_con")))
-    // {rect: {y: 0, height: 0}})
-  | .rect | "\(.y) \(.height)"
-')
+if [[ "$desktop" == hyprland ]]; then
+  clients=$(hyprctl -j clients)
+  address=$(jq -r 'first(.[] | select(.class == "sway-ask").address) // empty' <<<"$clients")
+  if [[ -n "$address" ]]; then
+    [[ $(hyprctl dispatch "hl.dsp.window.close({ window = 'address:$address' })") == ok ]]
+    exit
+  fi
+  read -r ox oy ow oh < <(hyprctl -j monitors | jq -r '
+    .[] | select(.focused) |
+    (if .transform % 2 == 1 then [.height, .width] else [.width, .height] end) as [$w,$h] |
+    [.x, .y, ($w / .scale | floor), ($h / .scale | floor)] | @tsv')
+  read -r fy fh < <(hyprctl -j activewindow | jq -r '[.at[1] // 0, .size[1] // 0] | @tsv')
+else
+  tree=$(swaymsg -t get_tree)
+  if jq -e '.. | objects | select(.app_id == "sway-ask")' <<<"$tree" >/dev/null; then
+    swaymsg '[app_id="sway-ask"] kill' >/dev/null
+    exit 0
+  fi
+
+  if ! output=$(swaymsg -t get_outputs | jq -er '
+    .[] | select(.focused and .active) | .rect | "\(.x) \(.y) \(.width) \(.height)"
+  '); then
+    printf 'No active, focused Sway output found.\n' >&2
+    exit 1
+  fi
+  read -r ox oy ow oh <<<"$output"
+  read -r fy fh < <(jq -r '
+    (first(.. | objects | select(.focused and (.type == "con" or .type == "floating_con")))
+      // {rect: {y: 0, height: 0}})
+    | .rect | "\(.y) \(.height)"
+  ' <<<"$tree")
+fi
 
 pw=520
 ph=$((oh * 40 / 100))
@@ -45,10 +83,28 @@ final_y=$((oy + oh / 2 - ph / 2))
 (( final_y + ph > oy + oh )) && final_y=$((oy + oh - ph))
 start_x=$((ox + ow))
 
-script_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-foot --app-id=sway-ask --title='Sway Ask' \
+"${chat[@]}" \
   --window-size-pixels="${pw}x${ph}" \
   python3 "$script_dir/sway-ask-chat" 9>&- &
+
+if [[ "$desktop" == hyprland ]]; then
+  for _ in {1..100}; do
+    clients=$(hyprctl -j clients)
+    address=$(jq -r 'first(.[] | select(.class == "sway-ask").address) // empty' <<<"$clients")
+    [[ -z "$address" ]] || break
+    sleep 0.02
+  done
+  if [[ -z "$address" ]]; then
+    printf 'Chat window did not appear.\n' >&2
+    exit 1
+  fi
+  window="window = 'address:$address'"
+  [[ $(hyprctl dispatch "hl.dsp.window.float({ $window, action = 'enable' })") == ok ]]
+  [[ $(hyprctl dispatch "hl.dsp.window.resize({ $window, x = $pw, y = $ph, relative = false })") == ok ]]
+  [[ $(hyprctl dispatch "hl.dsp.window.move({ $window, x = $final_x, y = $final_y, relative = false })") == ok ]]
+  [[ $(hyprctl dispatch "hl.dsp.focus({ $window })") == ok ]]
+  exit
+fi
 
 for _ in {1..50}; do
   if visible=$(swaymsg -t get_tree | jq -er '
@@ -72,4 +128,5 @@ for i in {1..12}; do
   swaymsg "[app_id=\"sway-ask\"] move absolute position ${x} ${final_y}" >/dev/null
   sleep 0.012
 done
-swaymsg '[app_id="sway-ask"] focus' >/dev/null
+# Foot can resize when the panel crosses onto a differently scaled output.
+swaymsg "[app_id=\"sway-ask\"] resize set ${pw} ${ph}, move absolute position ${final_x} ${final_y}, focus" >/dev/null

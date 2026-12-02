@@ -2,7 +2,7 @@
 
 ## Runtime
 
-- [`install.sh`](../install.sh) installs the two launchers to `~/.local/bin`.
+- [`install.sh`](../install.sh) installs the launchers and KWin helper to `~/.local/bin`.
   When run from stdin it downloads the archive selected by `SWAY_ASK_REF`.
   It prints Sway rules but doesn't edit them or seed provider configuration.
 - [`bin/sway-ask`](../bin/sway-ask) serializes hotkey invocations with `flock`
@@ -48,6 +48,32 @@ starts isolated headless sessions and uses a loopback chat stub, not your
 desktop or provider. Failed UI tests save compositor logs and, when possible,
 screenshots under `sway-test-artifacts/` (override with `SWAY_TEST_ARTIFACTS`).
 Before tagging a release, also check placement on a scaled physical output.
+
+## Desktop labs
+
+Run the smoke tests in disposable, network-disabled containers:
+
+```bash
+bash tests/desktops/lab.sh test sway
+bash tests/desktops/lab.sh test hyprland
+bash tests/desktops/lab.sh test plasma
+```
+
+The tests check focus, right-edge placement, a prompt against a loopback stub,
+and toggle/reopen using the configured shortcut. Failure logs go to
+`sway-test-artifacts/`. These checks supplement the existing Sway UI suite.
+
+Hyprland needs a DRM render node (`SWAY_ASK_LAB_RENDER_NODE`, default
+`/dev/dri/renderD128`). GitHub Actions runs the Sway and Plasma labs on standard
+runners. Set the repository variable `SWAY_ASK_HYPRLAND_RUNNER` to a
+GitHub-hosted runner with a render node to enable the Hyprland job.
+
+Use `bash tests/desktops/lab.sh start sway` for a persistent lab, `shell sway`
+to enter it, and `stop sway` to shut it down without deleting its test home.
+Replace `sway` with `hyprland` or `plasma` as needed. The checkout is mounted
+read-only at `/src`; run `bash /src/install.sh` inside the lab to reinstall.
+To pick up changes to the lab image, stop and remove the old container before
+starting it again.
 
 ## Record the demos
 

@@ -26,3 +26,36 @@ jobs:
           name: sway-ui-diagnostics
           path: sway-test-artifacts/
           if-no-files-found: ignore
+
+  desktop-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [sway, plasma]
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/desktops/lab.sh test "${{ matrix.desktop }}"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ${{ matrix.desktop }}-lab-diagnostics
+          path: sway-test-artifacts/
+          if-no-files-found: ignore
+
+  hyprland-ui:
+    if: vars.SWAY_ASK_HYPRLAND_RUNNER != ''
+    runs-on: ${{ vars.SWAY_ASK_HYPRLAND_RUNNER }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/desktops/lab.sh test hyprland
+        env:
+          SWAY_ASK_LAB_RENDER_NODE: ${{ vars.SWAY_ASK_LAB_RENDER_NODE }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: hyprland-lab-diagnostics
+          path: sway-test-artifacts/
+          if-no-files-found: ignore
