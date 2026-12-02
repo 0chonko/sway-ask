@@ -11,41 +11,40 @@ from tests.sway.test_panel import PanelTest, ROOT
 
 
 def quick_chat(panel, requests):
-    time.sleep(0.7)
+    time.sleep(1.2)
     panel.open_primary()
-    question = "How do I see Git's last 5 commits on one line each?"
-    panel.run_command("wtype", "-s", "300", "-d", "30", question, "-s", "300", "-k", "Return")
+    question = "Undo my last unpushed commit but keep changes staged?"
+    panel.run_command("wtype", "-s", "850", "-d", "45", question)
+    panel.run_command("wtype", "-s", "1100", "-k", "Return")
     _, payload = requests.get(timeout=5)
     assert payload["messages"][-1] == {"role": "user", "content": question}
-    time.sleep(2.6)
+    assert payload["model"] == "qwen/qwen3-coder"
+    time.sleep(5)
     panel.launch()
     panel.closed()
 
 
 def reasoning(panel, requests):
     panel.open_primary()
-    panel.type_line("/reasoning on")
-    panel.type_line("Why do leaves change color?")
-    _, payload = requests.get(timeout=5)
-    assert payload["chat_template_kwargs"] == {"enable_thinking": True}
+    panel.run_command("wtype", "-s", "1500", "-d", "80", "/reasoning on", "-s", "1000", "-k", "Return")
     time.sleep(1.7)
-    panel.type_line("/model")
-    time.sleep(1.6)
-    panel.type_line("2")
-    time.sleep(1.8)
-    panel.type_line("Why do leaves change color?")
+    panel.run_command("wtype", "-d", "40", "My script works in foot but fails from a Sway keybind. Why?")
+    panel.run_command("wtype", "-s", "1000", "-k", "Return")
     _, payload = requests.get(timeout=5)
-    assert payload["model"] == "quick-model" and len(payload["messages"]) == 1
+    assert payload["model"] == "qwen/qwen3.5-397b-a17b"
+    assert payload["reasoning"] == {"enabled": True}
 
 
 def profiles(panel, requests):
     panel.open_primary()
-    panel.type_line("/connect")
-    panel.run_command("wtype", "-s", "1300", "-d", "80", "Off", "-s", "850", "-k", "Return")
-    time.sleep(1.5)
-    panel.type_line("Which profile is this?")
+    panel.run_command("wtype", "-s", "1500", "-d", "85", "/connect", "-s", "750", "-k", "Return")
+    panel.run_command("wtype", "-s", "2300", "-d", "150", "Local")
+    panel.run_command("wtype", "-s", "1900", "-k", "Return")
+    time.sleep(1.8)
+    panel.run_command("wtype", "-d", "40", "How do I send a window to workspace 3 without following it?")
+    panel.run_command("wtype", "-s", "1000", "-k", "Return")
     _, payload = requests.get(timeout=5)
-    assert payload["model"] == "offline-model"
+    assert payload["model"] == "qwen3:8b"
 
 
 def record(panel, requests, scene, destination):
@@ -57,11 +56,9 @@ def record(panel, requests, scene, destination):
             action = executor.submit(scene, panel, requests)
             deadline = time.monotonic()
             index = 0
-            tail = fps
+            tail = fps * (2 if scene is quick_chat else 6)
             while tail:
-                if not action.done():
-                    tail = fps if scene is quick_chat else fps * 2
-                else:
+                if action.done():
                     tail -= 1
                 panel.run_command("grim", "-l", "1", "-g", region, frames / f"{index:04d}.png")
                 index += 1
@@ -80,23 +77,29 @@ def record(panel, requests, scene, destination):
 def main():
     panel = PanelTest()
     demos = (
-        (quick_chat, "demo", "git log -5 --oneline\n\nShows the five latest commits, one per line."),
-        (reasoning, "reasoning", "As chlorophyll breaks down, other leaf pigments become visible."),
-        (profiles, "profiles", "This is the Offline demo profile."),
+        (quick_chat, "demo", "git reset --soft HEAD~1\n\n"
+         "Drops the last commit and keeps its changes staged.\n"
+         "Run git diff --cached to review them before recommitting."),
+        (reasoning, "reasoning", "A Sway keybind doesn't load your interactive shell config.\n"
+         "It may have a different PATH or working directory.\n\n"
+         "Use an absolute script path in bindsym. If it still fails,\n"
+         "redirect stderr to a file to see the actual error."),
+        (profiles, "profiles", "swaymsg move container to workspace number 3\n\n"
+         "Moves the focused window and leaves you on your current workspace."),
     )
     for scene, filename, reply in demos:
-        with panel.session(reply, models=("demo-reasoner", "quick-model")) as requests:
+        with panel.session(reply) as requests:
             legacy = Path(panel.env["XDG_CONFIG_HOME"]) / "sway-ask/config.toml"
             base_url = tomllib.loads(legacy.read_text())["base_url"]
-            primary = {"base_url": base_url, "provider": "Local demo", "model": "quick-model"}
-            saved = {"Everyday": primary}
+            active = "Work"
+            saved = {active: {"base_url": base_url, "provider": "OpenRouter", "model": "qwen/qwen3-coder"}}
             if scene is reasoning:
-                primary.update(model="demo-reasoner", reasoning_control="chat_template_kwargs")
+                active = "Research"
+                saved = {active: {"base_url": base_url, "provider": "OpenRouter",
+                                  "model": "qwen/qwen3.5-397b-a17b", "reasoning_control": "reasoning"}}
             elif scene is profiles:
-                saved["Offline"] = {**primary, "model": "offline-model"}
-            legacy.with_name("profiles.json").write_text(json.dumps({
-                "active": "Everyday", "profiles": saved,
-            }))
+                saved["Local"] = {"base_url": base_url, "provider": "Ollama", "model": "qwen3:8b"}
+            legacy.with_name("profiles.json").write_text(json.dumps({"active": active, "profiles": saved}))
             foot = legacy.parent.parent / "foot"
             foot.mkdir()
             (foot / "foot.ini").write_text(
@@ -108,9 +111,9 @@ def main():
                 work.write_text(
                     "\n  ~/projects/field-notes\n"
                     "  ────────────────────────────\n\n"
-                    "  $ git status --short\n"
-                    "   M README.md\n"
-                    "   M notes/wayland.md\n\n"
+                    "  $ git log -2 --oneline\n"
+                    "  9f13c2a WIP: save debug logs\n"
+                    "  7de4a19 Document Sway shortcuts\n\n"
                     "  $ \n"
                 )
                 panel.ipc(f"exec foot --app-id=demo-workspace tail -n +1 -f {shlex.quote(str(work))}")

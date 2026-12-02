@@ -2,16 +2,20 @@
 
 **Ask AI without leaving your Sway workspace.**
 
-Need a command, a quick explanation, or a second opinion? Press
-<kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> and a chat panel slides in beside
-your work. Ask your question, press the same keys, and pick up where you left off.
-No browser tab, no workspace switch.
+Tired of riding shotgun while an agent does the work? Sway Ask gives you a
+second opinion, not an autopilot. Get unstuck, make the call yourself, and
+keep getting better at your craft—all while keeping that focus locked in.
 
-[**Try Sway Ask →**](#quickstart) · [See it switch models and profiles](#make-it-yours)
+Committed a WIP too early? Press <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>,
+ask your Qwen3 Coder profile how to undo it without unstaging your changes,
+and press the same keys to get back to your terminal. No browser tab, no
+workspace switch.
 
-![Beside an open terminal, Sway Ask slides in, answers a Git question, and closes.](docs/demo.gif)
+[**Try Sway Ask →**](#quickstart) · [See profiles in action](#make-it-yours)
 
-*Recorded in Sway with a local demo endpoint.*
+![Sway Ask opens beside a Git log and shows how to undo an unpushed commit while keeping the changes staged.](docs/demo.gif)
+
+*Demo replies are simulated.*
 
 **Stays on your screen.** The panel opens on the focused monitor, next to the
 window you're using. **Runs with your model.** Use Ollama locally or bring a
@@ -61,17 +65,18 @@ unchanged: it hides the panel until the slide-in starts.
 Press <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> if `$mod` is Super.
 Select a provider with the arrow keys and Enter, confirm its endpoint, and
 enter a model ID and API key if needed. Try
-`How do I see Git's last 5 commits on one line each?`
+`Undo my last unpushed commit but keep changes staged?`
 
 ## Make it yours
 
-| Switch between local and hosted | Pick a model for the question |
+| Switch saved profiles | Tune the active chat |
 |---|---|
-| ![The profile menu filters saved profiles and switches to Offline.](docs/profiles.gif) | ![Sway Ask enables reasoning, then switches to a quick model.](docs/reasoning.gif) |
-| `/connect` switches saved profiles without leaving the panel. | `/model` switches models. `/reasoning` toggles reasoning where supported. |
+| ![The profile picker switches from Qwen3 Coder on OpenRouter to Qwen3 8B on Ollama.](docs/profiles.gif) | ![The Research profile uses Qwen3.5 to diagnose why a script fails from a Sway keybind.](docs/reasoning.gif) |
+| `/connect` switches from hosted **Qwen3 Coder** to local **Qwen3 8B**, endpoint and model together. | `/reasoning` turns on reasoning for the current chat, here with **Qwen3.5 397B** in the Research profile. |
 
-Want shorter answers every time? Type `/system-prompt Be brief.` to save that
-preference for the current profile. Type `/` to discover the rest of the commands.
+Add or edit profiles from `/connect`. Each profile keeps its own endpoint,
+model, and optional credentials and reply instructions. For shorter answers
+in the active profile, try `/system-prompt Be brief.`
 
 ## Requirements
 
