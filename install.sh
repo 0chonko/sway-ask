@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ -n "${BASH_SOURCE[0]:-}" && -f "$(dirname -- "${BASH_SOURCE[0]}")/bin/sway-ask-chat" ]]; then
+if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
   cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-else
-  if ! command -v curl >/dev/null; then
-    printf 'Install curl or run bash install.sh from a checkout.\n' >&2
+  if [[ ! -f bin/sway-ask || ! -f bin/sway-ask-chat ]]; then
+    printf 'Run bash install.sh from a complete Sway Ask checkout or source archive.\n' >&2
     exit 1
   fi
-  ref="${SWAY_ASK_REF:-v0.1.0}"
+else
+  ref="${SWAY_ASK_REF:-main}"
+  for cmd in curl tar; do
+    command -v "$cmd" >/dev/null || { printf 'Missing dependency: %s\n' "$cmd" >&2; exit 1; }
+  done
   tmp=$(mktemp -d)
   trap 'rm -rf -- "$tmp"' EXIT
-  if ! curl -fsSL "https://github.com/0chonko/sway-ask/archive/$ref.tar.gz" | tar -xz -C "$tmp"; then
+  if ! curl -gfsSL "https://github.com/0chonko/sway-ask/archive/$ref.tar.gz" | tar -xz -C "$tmp"; then
     printf 'Could not download and unpack Sway Ask ref: %s\n' "$ref" >&2
     exit 1
   fi
