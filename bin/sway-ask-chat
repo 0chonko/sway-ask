@@ -56,7 +56,7 @@ def interactive_prompt(choices=COMMANDS):
         completer=SlashCompleter(), key_bindings=keys, erase_when_done=True,
         reserve_space_for_menu=len(choices) + 1,
         bottom_toolbar=" / Commands    Ctrl+D Close ",
-        style=Style.from_dict({"composer": "ansicyan bold", "bottom-toolbar": "noreverse dim"}),
+        style=Style.from_dict({"composer": "ansicyan bold", "bottom-toolbar": "noreverse ansibrightblack"}),
     )
 
     @Condition
