@@ -331,7 +331,7 @@ class InstallerTests(unittest.TestCase):
             config = home / "config/sway-ask/config.toml"
             command = ["bash", str(ROOT / "install.sh")]
             subprocess.run(command, cwd=home, env=env, capture_output=True, check=True)
-            for name in ("sway-ask", "sway-ask-chat"):
+            for name in ("sway-ask", "sway-ask-chat", "sway-ask-kwin"):
                 launcher = home / ".local/bin" / name
                 self.assertEqual(launcher.read_bytes(), (ROOT / "bin" / name).read_bytes())
                 self.assertTrue(os.access(launcher, os.X_OK))
@@ -344,7 +344,7 @@ class InstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             with tarfile.open(home / "source.tar.gz", "w:gz") as archive:
-                for path in ("bin/sway-ask", "bin/sway-ask-chat", "config.example.toml"):
+                for path in ("bin/sway-ask", "bin/sway-ask-chat", "bin/sway-ask-kwin", "config.example.toml"):
                     archive.add(ROOT / path, arcname=f"sway-ask-test-ref/{path}")
             curl = home / "curl"
             curl.write_text(
@@ -395,7 +395,9 @@ touch "$READY"
                 **os.environ,
                 "PATH": f"{path}:{os.environ['PATH']}",
                 "XDG_RUNTIME_DIR": directory,
-                "OUTPUTS": json.dumps([{"focused": True, "rect": rect}]),
+                "OUTPUTS": json.dumps([] if rect is None else [
+                    {"focused": True, "active": True, "rect": rect},
+                ]),
                 "TREE": json.dumps({"focused": True, "type": "con", "rect": focused}),
                 "LOG": str(path / "log"),
                 "READY": str(path / "ready"),
@@ -405,8 +407,15 @@ touch "$READY"
                          for _ in range(calls)]
             for process in processes:
                 _, error = process.communicate(timeout=10)
+                if rect is None:
+                    self.assertEqual(process.returncode, 1)
+                    self.assertFalse((path / "log").exists())
+                    return error
                 self.assertEqual(process.returncode, 0, error)
             return (path / "log").read_text()
+
+    def test_requires_an_active_focused_output(self):
+        self.assertIn("No active, focused Sway output found.", self.run_launcher(None, {}))
 
     def test_open_on_negative_origin_monitor(self):
         output = self.run_launcher(

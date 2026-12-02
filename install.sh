@@ -22,7 +22,10 @@ bin_dir="$HOME/.local/bin"
 config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/sway-ask"
 install -d "$bin_dir" "$config_dir"
 install -m 755 bin/sway-ask bin/sway-ask-chat "$bin_dir/"
-printf 'Installed in %s\nAdd to your Sway config, then open the panel to set up a provider:\n\n' \
+if [[ -f bin/sway-ask-kwin ]]; then
+  install -m 755 bin/sway-ask-kwin "$bin_dir/"
+fi
+printf 'Installed in %s\nOn Sway, add these lines to your config:\n\n' \
   "$bin_dir"
 cat <<'EOF'
 for_window [app_id="sway-ask"] floating enable, border pixel 2, move scratchpad

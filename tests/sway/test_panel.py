@@ -48,7 +48,7 @@ class PanelTest(unittest.TestCase):
                 return
             window = windows[0]
             rect = window["rect"]
-            if (not window["floating"].endswith("_on")
+            if (window["type"] != "floating_con"
                     or abs(rect["x"] + rect["width"] - output["x"] - output["width"]) > 24
                     or abs(rect["width"] - min(520, output["width"])) > 24
                     or abs(rect["height"] - min(output["height"], max(240, output["height"] * 0.4))) > 24
@@ -271,8 +271,11 @@ class PanelTest(unittest.TestCase):
             self.check_secondary_output()
 
     def test_scaled_output_placement_near_floating_window(self):
-        with self.session():
-            self.check_secondary_output(scale=2, floating=True)
+        for scale in (1.25, 1.5, 2):
+            with self.subTest(scale=scale), self.session():
+                self.check_secondary_output(scale=scale, floating=True)
+                self.launch()
+                self.closed()
 
     def check_secondary_output(self, scale=1, floating=False):
         for command in ("create_output", f"output HEADLESS-2 resolution 1280x1024 scale {scale} position -1280 0",
@@ -289,8 +292,8 @@ class PanelTest(unittest.TestCase):
             self.wait_for("floating anchor", lambda: self.windows("sway-test-anchor")[0]["type"]
                           == "floating_con")
             self.assertEqual(self.ipc("resize set 200 200"), [{"success": True}])
-            self.wait_for("resized anchor", lambda: self.windows("sway-test-anchor")[0]["rect"]["width"]
-                          == 200)
+            self.wait_for("resized anchor", lambda: abs(
+                self.windows("sway-test-anchor")[0]["rect"]["width"] - 200) <= 12)
             self.assertEqual(self.ipc("move absolute position -1260 20"), [{"success": True}])
             self.wait_for("moved anchor", lambda: self.windows("sway-test-anchor")[0]["rect"]["x"]
                           == -1260)
