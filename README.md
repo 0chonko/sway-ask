@@ -34,17 +34,19 @@ curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/main/install.sh | 
 ```
 
 One command, no `sudo`. It downloads the latest source, installs `sway-ask`,
-`sway-ask-chat`, and the KWin helper to `~/.local/bin`, and prints the Sway
-rules to paste. It never edits your desktop config or touches provider settings
-unless you pass `--bind`:
+`sway-ask-chat`, and the KWin helper to `~/.local/bin`, checks for missing
+runtime dependencies, and prints the Sway rules to paste. It never edits your
+desktop config or touches provider settings unless you pass `--bind` (and
+`--install-deps` to install missing packages via `apt`, `dnf`, or `pacman`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/main/install.sh | bash -s -- --bind
+curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/main/install.sh | bash -s -- --bind --install-deps
 ```
 
 `--bind` detects Sway, Hyprland, or Plasma Wayland and adds the default
 <kbd>Super</kbd>+<kbd>O</kbd> shortcut automatically (on Plasma, log out and
-back in to activate the new shortcut).
+back in to activate the new shortcut). `--install-deps` is optional and prompts
+for `sudo` only if packages are missing.
 
 <details>
 <summary>Pin a version or install from a checkout</summary>

@@ -2,11 +2,13 @@
 set -euo pipefail
 
 bind_hotkey=0
+install_deps=0
 for arg in "$@"; do
   case "$arg" in
     --bind) bind_hotkey=1 ;;
+    --install-deps) install_deps=1 ;;
     --help|-h)
-      printf 'Usage: bash install.sh [--bind]\nInstall Sway Ask to ~/.local/bin. Pass --bind to add the default Super+O shortcut.\n'
+      printf 'Usage: bash install.sh [--bind] [--install-deps]\nInstall Sway Ask to ~/.local/bin. Pass --bind to add Super+O, --install-deps to install missing runtime packages.\n'
       exit 0 ;;
     *) printf 'Unknown argument: %s\n' "$arg" >&2; exit 1 ;;
   esac
@@ -50,8 +52,77 @@ detect_desktop() {
   esac
 }
 
+desktop=$(detect_desktop)
+
+check_deps() {
+  local missing=()
+  command -v foot >/dev/null || missing+=(foot)
+  command -v flock >/dev/null || missing+=(flock)
+  if ! command -v python3 >/dev/null; then
+    missing+=(python3 prompt_toolkit)
+  elif ! python3 -c 'import prompt_toolkit' 2>/dev/null; then
+    missing+=(prompt_toolkit)
+  fi
+  if [[ "$desktop" == plasma ]]; then
+    if ! python3 -c 'import dbus, gi' 2>/dev/null &&
+       ! { [[ -x /usr/bin/python3 ]] && /usr/bin/python3 -c 'import dbus, gi' 2>/dev/null; }; then
+      missing+=(dbus_gi)
+    fi
+  else
+    command -v jq >/dev/null || missing+=(jq)
+  fi
+  (( ${#missing[@]} == 0 )) && return 0
+
+  local pm="" pkgs=() item
+  if command -v apt-get >/dev/null; then
+    pm=apt
+  elif command -v dnf >/dev/null; then
+    pm=dnf
+  elif command -v pacman >/dev/null; then
+    pm=pacman
+  fi
+
+  for item in "${missing[@]}"; do
+    case "$pm:$item" in
+      *:foot) pkgs+=(foot) ;;
+      *:flock) pkgs+=(util-linux) ;;
+      *:jq) pkgs+=(jq) ;;
+      apt:python3|dnf:python3) pkgs+=(python3) ;;
+      pacman:python3) pkgs+=(python) ;;
+      apt:prompt_toolkit|dnf:prompt_toolkit) pkgs+=(python3-prompt-toolkit) ;;
+      pacman:prompt_toolkit) pkgs+=(python-prompt_toolkit) ;;
+      apt:dbus_gi) pkgs+=(python3-dbus python3-gi) ;;
+      dnf:dbus_gi) pkgs+=(python3-dbus python3-gobject-base) ;;
+      pacman:dbus_gi) pkgs+=(python-dbus python-gobject) ;;
+    esac
+  done
+
+  if (( install_deps )); then
+    if [[ -z "$pm" ]]; then
+      printf 'Missing dependencies (%s) and no supported package manager (apt/dnf/pacman) found.\n' "${missing[*]}" >&2
+      exit 1
+    fi
+    local sudo_cmd=()
+    (( EUID != 0 )) && command -v sudo >/dev/null && sudo_cmd=(sudo)
+    local tty_in=/dev/stdin
+    [[ ! -t 0 ]] && { : </dev/tty; } 2>/dev/null && tty_in=/dev/tty
+    case "$pm" in
+      apt) "${sudo_cmd[@]}" apt-get update <"$tty_in" && "${sudo_cmd[@]}" apt-get install -y "${pkgs[@]}" <"$tty_in" ;;
+      dnf) "${sudo_cmd[@]}" dnf install -y "${pkgs[@]}" <"$tty_in" ;;
+      pacman) "${sudo_cmd[@]}" pacman -S --needed "${pkgs[@]}" <"$tty_in" ;;
+    esac
+  else
+    printf '\nMissing runtime dependencies: %s\n' "${missing[*]}"
+    case "$pm" in
+      apt) printf 'Install them with:\n  sudo apt-get update && sudo apt-get install -y %s\n' "${pkgs[*]}" ;;
+      dnf) printf 'Install them with:\n  sudo dnf install -y %s\n' "${pkgs[*]}" ;;
+      pacman) printf 'Install them with:\n  sudo pacman -S --needed %s\n' "${pkgs[*]}" ;;
+      *) printf 'Or re-run with --install-deps on Debian/Ubuntu, Fedora, or Arch.\n' ;;
+    esac
+  fi
+}
+
 if (( bind_hotkey )); then
-  desktop=$(detect_desktop)
   case "$desktop" in
     plasma)
       app_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
@@ -112,6 +183,8 @@ for_window [app_id="sway-ask"] floating enable, border pixel 2, move scratchpad
 bindsym $mod+o exec $HOME/.local/bin/sway-ask
 EOF
 fi
+
+check_deps
 
 if [[ ":$PATH:" != *":$bin_dir:"* ]]; then
   printf '\nAdd %s to PATH to run sway-ask by name.\n' "$bin_dir"

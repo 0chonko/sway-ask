@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -385,6 +386,32 @@ class InstallerTests(unittest.TestCase):
                            cwd=home, env=env, capture_output=True, check=True)
             self.assertTrue((home / ".local/bin/sway-ask").is_file())
             self.assertFalse((home / "config/sway-ask/config.toml").exists())
+
+    def test_missing_deps_are_reported_and_installed_with_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            fake_bin = home / "bin"
+            fake_bin.mkdir()
+            for cmd in ("install", "dirname", "grep", "cat", "rm"):
+                target = shutil.which(cmd)
+                if target:
+                    (fake_bin / cmd).symlink_to(target)
+            log = home / "dnf.log"
+            dnf = fake_bin / "dnf"
+            dnf.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log}"\n')
+            dnf.chmod(0o755)
+            env = {"HOME": directory, "XDG_CONFIG_HOME": str(home / "config"),
+                   "XDG_CURRENT_DESKTOP": "sway", "PATH": str(fake_bin)}
+            bash = shutil.which("bash")
+            res = subprocess.run([bash, str(ROOT / "install.sh")],
+                                 cwd=home, env=env, capture_output=True, text=True, check=True)
+            self.assertIn("Missing runtime dependencies:", res.stdout)
+            self.assertIn("sudo dnf install -y foot util-linux python3 python3-prompt-toolkit jq", res.stdout)
+            self.assertFalse(log.exists())
+            subprocess.run([bash, str(ROOT / "install.sh"), "--install-deps"],
+                           cwd=home, env=env, capture_output=True, text=True, check=True)
+            self.assertEqual(log.read_text().strip(),
+                             "install -y foot util-linux python3 python3-prompt-toolkit jq")
 
 
 class LauncherTests(unittest.TestCase):
