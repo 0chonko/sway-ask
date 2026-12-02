@@ -43,10 +43,11 @@ class ChatTests(unittest.TestCase):
         return output.getvalue(), request
 
     def test_header_and_system_prompt_commands(self):
-        output, request = self.run_chat([
-            "/system-prompt", "/system-prompt Use bullets.", "Hello",
-            "/system-prompt --clear", "Again", "",
-        ], ["Hi", "Hello again"])
+        with patch("prompt_toolkit.prompt", return_value=""):
+            output, request = self.run_chat([
+                "/system-prompt", "/system-prompt Use bullets.", "Hello",
+                "/system-prompt --clear", "Again", "",
+            ], ["Hi", "Hello again"])
         self.assertIn("Example", output)
         self.assertIn("small", output)
         self.assertIn("Be concise.", output)

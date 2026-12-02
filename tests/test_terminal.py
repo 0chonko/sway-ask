@@ -72,7 +72,7 @@ class TerminalTest(unittest.TestCase):
     def test_first_launch_setup(self):
         with self.terminal(None) as directory:
             self.expect("https://api.openai.com/v1")
-            os.write(self.tty, b"\n\n")
+            os.write(self.tty, b"\n")
             self.expect("Base URL")
             os.write(self.tty, b"\n")
             self.expect("Model ID")
@@ -83,13 +83,21 @@ class TerminalTest(unittest.TestCase):
             self.assertNotIn("test-secret", (directory / "config.toml").read_text())
             self.assertEqual((directory / "credentials.json").stat().st_mode & 0o777, 0o600)
 
+    def open_connect(self):
+        os.write(self.tty, b"/con")
+        self.expect("Set up or switch providers")
+        os.write(self.tty, b"\n")
+        self.expect("https://api.openai.com/v1")
+        self.expect("\x1b[?25h")
+
     def test_connect_starts_fresh_chat(self):
         with chat_stub("Visible reply") as (port, requests), self.terminal(port):
             self.enter(b"Before", "Visible reply")
             requests.get_nowait()
-            os.write(self.tty, b"/connect\n")
-            self.expect("https://api.openai.com/v1")
-            os.write(self.tty, b"custom\t\n")
+            self.open_connect()
+            os.write(self.tty, b"custom")
+            self.expect("\x1b[?25h")
+            os.write(self.tty, b"\n")
             self.expect("Base URL")
             os.write(self.tty, f"http://127.0.0.1:{port}/v1\n".encode())
             self.expect("Model ID")
@@ -99,6 +107,25 @@ class TerminalTest(unittest.TestCase):
             self.enter(b"After", "Visible reply")
             self.assertEqual(requests.get_nowait()[1]["messages"],
                              [{"role": "user", "content": "After"}])
+
+    def test_connect_cancel_keeps_chat_and_config(self):
+        with chat_stub("Visible reply") as (port, requests), self.terminal(port) as directory:
+            config = (directory / "config.toml").read_text()
+            self.enter(b"Before", "Visible reply")
+            requests.get_nowait()
+            self.open_connect()
+            os.write(self.tty, b"\n")
+            self.expect("Base URL")
+            os.write(self.tty, b"\x03")
+            self.expect("Setup cancelled.")
+            self.expect("Ask ›")
+            self.assertEqual((directory / "config.toml").read_text(), config)
+            self.enter(b"After", "Visible reply")
+            self.assertEqual(requests.get_nowait()[1]["messages"], [
+                {"role": "user", "content": "Before"},
+                {"role": "assistant", "content": "Visible reply"},
+                {"role": "user", "content": "After"},
+            ])
 
     def test_turn_layout(self):
         with chat_stub("Visible reply") as (port, _), self.terminal(port):
@@ -119,12 +146,12 @@ class TerminalTest(unittest.TestCase):
             os.write(self.tty, b"/")
             self.expect("View or change reply instructions")
             self.expect("Toggle reasoning for this chat")
-            os.write(self.tty, b"\x1b[A\n")
-            self.enter(b"", "Reasoning control is not configured")
+            self.enter(b"\x1b[A", "Reasoning control is not configured")
             os.write(self.tty, b"/sys")
             self.expect("View or change reply instructions")
-            self.enter(b"\tBe brief.", "System prompt: Be brief.")
-            self.enter(b"\x1b[A", "System prompt: Be brief.")
+            os.write(self.tty, b"\n")
+            self.expect("System prompt ›")
+            self.enter(b"Be brief.", "System prompt: Be brief.")
             self.enter(b"/system-prompt --clear", "System prompt: (none)")
             os.write(self.tty, b"/rea")
             self.expect("Toggle reasoning for this chat")
@@ -156,6 +183,13 @@ class TerminalTest(unittest.TestCase):
                     (b"/reasoning on", "Reasoning: on", on),
                 ):
                     self.enter(command, output)
+                    self.assertTrue(requests.empty())
+                    self.enter(b"Hello", "Visible reply")
+                    self.assertEqual(requests.get_nowait()[1][mode], value)
+                for output, value in (("Reasoning: off", off), ("Reasoning: on", on)):
+                    os.write(self.tty, b"/rea")
+                    self.expect("Toggle reasoning for this chat")
+                    self.enter(b"", output)
                     self.assertTrue(requests.empty())
                     self.enter(b"Hello", "Visible reply")
                     self.assertEqual(requests.get_nowait()[1][mode], value)

@@ -66,7 +66,6 @@ def interactive_prompt(choices=COMMANDS):
         return (buffer.document.is_cursor_at_the_end and text.startswith("/")
                 and not any(char.isspace() for char in text))
 
-    @keys.add("enter", filter=has_completions)
     @keys.add("tab", filter=in_command | has_completions)
     def select_command(event):
         buffer = event.current_buffer
@@ -77,6 +76,11 @@ def interactive_prompt(choices=COMMANDS):
             completion = next(session.completer.get_completions(buffer.document, None), None)
             if completion:
                 buffer.apply_completion(completion)
+
+    @keys.add("enter", filter=has_completions)
+    def accept_command(event):
+        select_command(event)
+        event.current_buffer.validate_and_handle()
 
     @keys.add("escape", filter=has_completions)
     def dismiss(event):
@@ -118,7 +122,7 @@ def setup():
 
     pick = interactive_prompt({f"/{name}": url for name, url in PROVIDERS.items()})
     prompt = PromptSession().prompt
-    print("Sway Ask setup · Choose a provider. Enter inserts, Enter again confirms.")
+    print("Sway Ask setup · Choose a provider and press Enter.")
     while True:
         provider = pick.prompt("Provider › ", default="/",
                                pre_run=pick.default_buffer.start_completion).strip().removeprefix("/")
@@ -252,6 +256,15 @@ def chat(config, read_line=None):
             print("  /connect — set up or switch providers")
             continue
         command, *args = line.split(maxsplit=1)
+        if command == "/system-prompt" and not args and interactive:
+            from prompt_toolkit import prompt
+
+            try:
+                value = prompt("System prompt › ").strip()
+            except (EOFError, KeyboardInterrupt):
+                continue
+            if value:
+                line = f"/system-prompt {value}"
         if command == "/connect":
             if args:
                 print("Usage: /connect")

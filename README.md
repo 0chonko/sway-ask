@@ -37,8 +37,8 @@ The installer copies the launchers to `~/.local/bin` and preserves any existing
 provider config. It prints the binding without editing your Sway config.
 
 On first launch, select a provider, confirm its endpoint, enter a model ID, and
-optionally enter an API key. Use arrows to highlight, Enter or Tab to insert,
-and Enter again to confirm. For Claude models, use a compatible gateway such as
+optionally enter an API key. Use arrows to highlight a provider and Enter to
+select it. Enter advances each setup field. For Claude models, use a compatible gateway such as
 OpenRouter. Use `/connect` in the panel or run `~/.local/bin/sway-ask-chat --setup`
 from a terminal to change providers.
 
@@ -86,11 +86,11 @@ consumer app is not supported.
 ## Chat commands
 
 Type `/` at the start of the prompt to open the command dropdown. Keep typing to
-filter, use Up/Down to highlight, and press Enter or Tab to insert a command.
-Add any arguments and press Enter to run it. Escape dismisses the dropdown.
+filter, use Up/Down to highlight, and press Enter to run the selected command.
+Use Tab instead to insert it without running it. Escape dismisses the dropdown.
 
 - `/system-prompt Be brief. Use short bullet points.` changes reply instructions.
-- `/system-prompt` shows the current instructions.
+- `/system-prompt` opens an input for new instructions. Submit it blank to see the current instructions.
 - `/system-prompt --clear` removes them.
 - `/reasoning` toggles reasoning; `/reasoning on` and `/reasoning off` set it explicitly.
 - `/connect` reopens provider setup. Completing setup starts a fresh chat; cancelling keeps the current one.
