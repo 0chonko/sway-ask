@@ -132,9 +132,28 @@ bash -n bin/sway-ask && bash -n install.sh
 python3 -m unittest discover -s tests -v
 ```
 
-Before tagging a release, check the panel on a running Sway session: open and
-close it using the hotkey, switch monitors, and check placement with a scaled
-output. Tests exercise geometry and mocked IPC, not a real compositor.
+The standard suite includes PTY tests for the slash command dropdown,
+input recall, turn separators and role labels, the shortcut footer, and
+recovery from a provider error.
+
+Run the Sway UI suite in a fresh Docker container, or locally as a non-root
+user with `sway`, `foot`, `jq`, `python3`, `prompt_toolkit`, `wtype`, `grim`,
+and a monospace font:
+
+```bash
+bash tests/sway/run.sh
+bash tests/sway/run.sh --local
+```
+
+The suite uses isolated headless Sway sessions and a local chat stub. It
+checks the hotkey, focus and placement on two outputs, terminal exit keys,
+and conversation reset on reopening. No API key, GPU, or running desktop
+is needed. On failure, look in `sway-test-artifacts/` for per-test logs and
+screenshots. GitHub Actions runs the container suite.
+
+Before tagging a release, also check placement on a scaled physical output.
+When the focused window is floating, the panel currently centers on the output
+rather than the window.
 
 ## License
 

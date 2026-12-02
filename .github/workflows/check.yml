@@ -13,3 +13,16 @@ jobs:
       - run: python3 -m pip install 'prompt_toolkit>=3,<4'
       - run: bash -n bin/sway-ask && bash -n install.sh
       - run: python3 -m unittest discover -s tests -v
+
+  sway-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/sway/run.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: sway-ui-diagnostics
+          path: sway-test-artifacts/
+          if-no-files-found: ignore
