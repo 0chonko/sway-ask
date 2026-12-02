@@ -6,7 +6,7 @@ Tired of riding shotgun while an agent does the work? Sway Ask gives you a
 second opinion, not an autopilot. Get unstuck, make the call yourself, and
 keep getting better at your craft—all while keeping that focus locked in.
 
-Committed a WIP too early? Press <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>,
+Committed a WIP too early? Press <kbd>Super</kbd>+<kbd>O</kbd>,
 ask your Qwen3 Coder profile how to undo it without unstaging your changes,
 and press the same keys to get back to your terminal. No browser tab, no
 workspace switch.
@@ -35,7 +35,16 @@ curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/main/install.sh | 
 
 One command, no `sudo`. It downloads the latest source, installs `sway-ask`,
 `sway-ask-chat`, and the KWin helper to `~/.local/bin`, and prints the Sway
-rules to paste. It never edits your desktop config or touches provider settings.
+rules to paste. It never edits your desktop config or touches provider settings
+unless you pass `--bind`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/main/install.sh | bash -s -- --bind
+```
+
+`--bind` detects Sway, Hyprland, or Plasma Wayland and adds the default
+<kbd>Super</kbd>+<kbd>O</kbd> shortcut automatically (on Plasma, log out and
+back in to activate the new shortcut).
 
 <details>
 <summary>Pin a version or install from a checkout</summary>
@@ -58,15 +67,18 @@ bash install.sh
 
 ### 2. Bind the hotkey
 
+`Super+O` is unused by default on Sway, Hyprland, and Plasma Wayland.
+
 On **Hyprland** (tested on 0.57), install `jq` and add this to your Lua config:
 
 ```lua
-hl.bind("SUPER + SHIFT + A", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/sway-ask"))
+hl.bind("SUPER + O", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/sway-ask"))
 ```
 
 On **Plasma Wayland**, install the Python `dbus` and GObject bindings for `python3`
 (e.g. `python3-dbus` and `python3-gi` on Debian). In System Settings → Keyboard →
-Shortcuts, add a command for `~/.local/bin/sway-ask` using its absolute path.
+Shortcuts, add a command for `~/.local/bin/sway-ask` using its absolute path and
+bind it to <kbd>Meta</kbd>+<kbd>O</kbd>.
 
 On **Sway**, install `jq` and configure the binding below.
 
@@ -75,14 +87,14 @@ Add this to `~/.config/sway/config` (or the Sway config you use), then run
 
 ```text
 for_window [app_id="sway-ask"] floating enable, border pixel 2, move scratchpad
-bindsym $mod+Shift+a exec $HOME/.local/bin/sway-ask
+bindsym $mod+o exec $HOME/.local/bin/sway-ask
 ```
 
 <details>
 <summary>Use a different shortcut</summary>
 
-The shortcut is set in your Sway config, not in Sway Ask's settings.
-Change `$mod+Shift+a` to any unused shortcut, for example `$mod+F12`. `$mod`
+The shortcut is set in your desktop config, not in Sway Ask's settings.
+Change `$mod+o` (or `SUPER + O` / `Meta+O`) to any unused shortcut, for example `$mod+F12`. `$mod`
 is the modifier defined in your Sway config (often the Super key). If you
 already have a Sway Ask binding, edit it in place. Save and run `swaymsg reload`.
 The same shortcut opens and closes the panel. Keep the `for_window` rule
@@ -92,7 +104,7 @@ unchanged: it hides the panel until the slide-in starts.
 
 ### 3. Ask something
 
-Press <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> if `$mod` is Super.
+Press <kbd>Super</kbd>+<kbd>O</kbd> if `$mod` is Super.
 Select a provider with the arrow keys and Enter, confirm its endpoint, and
 enter a model ID. Enter an API key if the endpoint requires one, then press
 Enter at the reasoning prompt to use the default. Try
@@ -191,11 +203,27 @@ text responses from `/chat/completions`. Agent and tool calls are not supported.
 
 ## Uninstall
 
-Remove `~/.local/bin/sway-ask`, `~/.local/bin/sway-ask-chat`, and
-`~/.local/bin/sway-ask-kwin`, plus any desktop shortcut you created. On Sway, remove the two
-Sway config lines you added above and run `swaymsg reload`. If you also want
-to remove saved profiles and any legacy credentials, delete the `sway-ask`
-directory under `${XDG_CONFIG_HOME:-$HOME/.config}`.
+Remove the binaries:
+
+```bash
+rm -f ~/.local/bin/sway-ask ~/.local/bin/sway-ask-chat ~/.local/bin/sway-ask-kwin
+```
+
+Remove the desktop binding you created:
+
+- **Plasma Wayland**:
+  ```bash
+  rm -f ~/.local/share/applications/sway-ask.desktop
+  kwriteconfig6 --file ~/.config/kglobalshortcutsrc --group services --group sway-ask.desktop --key _launch --delete
+  ```
+- **Hyprland**: remove the `sway-ask` line from `~/.config/hypr/hyprland.lua` (or `~/.config/hypr/conf/keybindings/default.lua`) and run `hyprctl reload`.
+- **Sway**: remove the `for_window` and `bindsym` lines from `~/.config/sway/config` and run `swaymsg reload`.
+
+To also remove saved profiles and any legacy credentials:
+
+```bash
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/sway-ask"
+```
 
 ## Contributing
 
