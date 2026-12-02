@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -45,10 +46,9 @@ REASONING_DEFAULTS = {
 PROVIDERS = {
     "OpenAI": "https://api.openai.com/v1",
     "OpenRouter": "https://openrouter.ai/api/v1",
-    "Claude": "https://api.anthropic.com/v1",
     "SAIA": "https://saia.gwdg.de/v1",
     "Groq": "https://api.groq.com/openai/v1",
-    "Together AI": "https://api.together.xyz/v1",
+    "Together AI": "https://api.together.ai/v1",
     "Ollama": "http://localhost:11434/v1",
     "LM Studio": "http://localhost:1234/v1",
     "Custom": "",
@@ -139,7 +139,7 @@ def render_reply(answer, glow):
 
 
 def config_dir():
-    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "sway-ask"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "sway-ask"
 
 
 def reasoning_control(config):
@@ -351,7 +351,7 @@ def select_model(config):
         models = sorted({item["id"] for item in data["data"] if isinstance(item, dict)
                          and isinstance(item.get("id"), str) and item["id"].strip()
                          and item["id"].isprintable()})
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
         models = []
     if models:
         for index, model in enumerate(models, 1):
@@ -524,7 +524,7 @@ def chat(config, read_line=None, profile=None):
             if check or (automatic and capability is None):
                 try:
                     capability = verify_reasoning(config)
-                except (OSError, ValueError, KeyError, TypeError):
+                except (OSError, HTTPException, ValueError, KeyError, TypeError):
                     if check:
                         print("Reasoning support (OpenRouter): unknown (catalog unavailable)")
                         continue
@@ -567,7 +567,7 @@ def chat(config, read_line=None, profile=None):
             finally:
                 if interactive:
                     print("\r\x1b[K", end="", flush=True)
-        except (OSError, ValueError) as error:
+        except (OSError, HTTPException, ValueError) as error:
             print(f"Request failed: {error}")
             continue
         history.extend([

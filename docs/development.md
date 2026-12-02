@@ -3,7 +3,8 @@
 ## Runtime
 
 - [`install.sh`](../install.sh) installs the launchers and KWin helper to `~/.local/bin`.
-  When run from stdin it downloads the archive selected by `SWAY_ASK_REF`.
+  Run it from a checkout or unpacked source archive. When run via stdin, it
+  downloads `main` unless `SWAY_ASK_REF` names another branch, tag, or commit.
   It prints Sway rules but doesn't edit them or seed provider configuration.
 - [`bin/sway-ask`](../bin/sway-ask) serializes hotkey invocations with `flock`
   on `sway-ask.lock` in the session runtime directory. An existing window with
