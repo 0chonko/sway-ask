@@ -35,7 +35,16 @@ curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/main/install.sh | 
 
 One command, no `sudo`. It downloads the latest source, installs `sway-ask`,
 `sway-ask-chat`, and the KWin helper to `~/.local/bin`, and prints the Sway
-rules to paste. It never edits your desktop config or touches provider settings.
+rules to paste. It never edits your desktop config or touches provider settings
+unless you pass `--bind`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0chonko/sway-ask/main/install.sh | bash -s -- --bind
+```
+
+`--bind` detects Sway, Hyprland, or Plasma Wayland and adds the default
+<kbd>Super</kbd>+<kbd>O</kbd> shortcut automatically (on Plasma, log out and
+back in to activate the new shortcut).
 
 <details>
 <summary>Pin a version or install from a checkout</summary>
@@ -194,11 +203,27 @@ text responses from `/chat/completions`. Agent and tool calls are not supported.
 
 ## Uninstall
 
-Remove `~/.local/bin/sway-ask`, `~/.local/bin/sway-ask-chat`, and
-`~/.local/bin/sway-ask-kwin`, plus any desktop shortcut you created. On Sway, remove the two
-Sway config lines you added above and run `swaymsg reload`. If you also want
-to remove saved profiles and any legacy credentials, delete the `sway-ask`
-directory under `${XDG_CONFIG_HOME:-$HOME/.config}`.
+Remove the binaries:
+
+```bash
+rm -f ~/.local/bin/sway-ask ~/.local/bin/sway-ask-chat ~/.local/bin/sway-ask-kwin
+```
+
+Remove the desktop binding you created:
+
+- **Plasma Wayland**:
+  ```bash
+  rm -f ~/.local/share/applications/sway-ask.desktop
+  kwriteconfig6 --file ~/.config/kglobalshortcutsrc --group services --group sway-ask.desktop --key _launch --delete
+  ```
+- **Hyprland**: remove the `sway-ask` line from `~/.config/hypr/hyprland.lua` (or `~/.config/hypr/conf/keybindings/default.lua`) and run `hyprctl reload`.
+- **Sway**: remove the `for_window` and `bindsym` lines from `~/.config/sway/config` and run `swaymsg reload`.
+
+To also remove saved profiles and any legacy credentials:
+
+```bash
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/sway-ask"
+```
 
 ## Contributing
 
