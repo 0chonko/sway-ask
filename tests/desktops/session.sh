@@ -13,7 +13,7 @@ if [[ "$desktop" == sway ]]; then
   cat >> "$HOME/parent.conf" <<'EOF'
 set $mod Mod4
 for_window [app_id="sway-ask"] floating enable, border pixel 2, move scratchpad
-bindsym $mod+Shift+a exec $HOME/.local/bin/sway-ask
+bindsym $mod+o exec $HOME/.local/bin/sway-ask
 EOF
 fi
 
@@ -55,7 +55,7 @@ case "$desktop" in
   hyprland)
     cat > "$HOME/hyprland.lua" <<'EOF'
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
-hl.bind("SUPER + SHIFT + A", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/sway-ask"))
+hl.bind("SUPER + O", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/sway-ask"))
 hl.config({ debug = { enable_stdout_logs = true } })
 EOF
     dbus-run-session -- Hyprland --config "$HOME/hyprland.lua" &
@@ -72,7 +72,7 @@ EOF
 }
 EOF
     cat > "$package/contents/code/main.js" <<'EOF'
-registerShortcut("SwayAskLab", "Sway Ask Lab", "Meta+Shift+A", () => {
+registerShortcut("SwayAskLab", "Sway Ask Lab", "Meta+O", () => {
     callDBus("org.swayask.Lab", "/Lab", "org.swayask.Lab", "Open");
 });
 function report() {

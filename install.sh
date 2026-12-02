@@ -32,7 +32,7 @@ printf 'Installed in %s\nOn Sway, add these lines to your config:\n\n' \
   "$bin_dir"
 cat <<'EOF'
 for_window [app_id="sway-ask"] floating enable, border pixel 2, move scratchpad
-bindsym $mod+Shift+a exec $HOME/.local/bin/sway-ask
+bindsym $mod+o exec $HOME/.local/bin/sway-ask
 EOF
 
 if [[ ":$PATH:" != *":$bin_dir:"* ]]; then

@@ -35,7 +35,11 @@ flock 9
 script_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 chat=(foot --app-id=sway-ask --title='Sway Ask')
 if [[ "$desktop" == plasma ]]; then
-  exec python3 "$script_dir/sway-ask-kwin"
+  kwin_python=python3
+  if ! "$kwin_python" -c 'import dbus, gi' 2>/dev/null && [[ -x /usr/bin/python3 ]]; then
+    kwin_python=/usr/bin/python3
+  fi
+  exec "$kwin_python" "$script_dir/sway-ask-kwin"
 fi
 
 if [[ "$desktop" == hyprland ]]; then
