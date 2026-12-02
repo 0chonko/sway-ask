@@ -430,16 +430,31 @@ def request_reply(config, messages, reasoning=None):
     return answer
 
 
-def handle_command(line, system_prompt):
+def handle_command(line, system_prompt, *, interactive=False, profile=None):
     command, *args = line.split(maxsplit=1)
     if command != "/system-prompt":
         print("Unknown command. Enter / to see available commands.")
         return system_prompt
     value = args[0] if args else ""
-    if not value:
-        print(f"System prompt: {system_prompt or '(none)'}")
-        return system_prompt
-    system_prompt = "" if value == "--clear" else value
+    if not args and interactive:
+        from prompt_toolkit import prompt
+
+        try:
+            value = prompt("System prompt › ", default=system_prompt).strip()
+        except (EOFError, KeyboardInterrupt):
+            return system_prompt
+    if value:
+        updated = "" if value == "--clear" else value
+        if profile is not None and updated != system_prompt:
+            try:
+                active, profiles = load_profiles()
+                settings = validate_config(profiles.get(profile))
+                profiles[profile] = {**settings, "system_prompt": updated}
+                save_profiles(active, profiles)
+            except (OSError, ValueError) as error:
+                print(f"Could not save system prompt: {error}")
+                return system_prompt
+        system_prompt = updated
     print(f"System prompt: {system_prompt or '(none)'}")
     return system_prompt
 
@@ -480,15 +495,6 @@ def chat(config, read_line=None, profile=None):
             print("  /model [id] — list or change models")
             continue
         command, *args = line.split(maxsplit=1)
-        if command == "/system-prompt" and not args and interactive:
-            from prompt_toolkit import prompt
-
-            try:
-                value = prompt("System prompt › ").strip()
-            except (EOFError, KeyboardInterrupt):
-                continue
-            if value:
-                line = f"/system-prompt {value}"
         if command in ("/connect", "/model"):
             try:
                 changed = change_profile(command, args[0] if args else "", profile, interactive)
@@ -545,7 +551,7 @@ def chat(config, read_line=None, profile=None):
             print(f"Reasoning: {'on' if reasoning else 'off'}")
             continue
         if command.startswith("/"):
-            system_prompt = handle_command(line, system_prompt)
+            system_prompt = handle_command(line, system_prompt, interactive=interactive, profile=profile)
             continue
         messages = []
         if system_prompt:

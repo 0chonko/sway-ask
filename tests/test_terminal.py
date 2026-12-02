@@ -196,7 +196,7 @@ class TerminalTest(unittest.TestCase):
                 self.expect("Ctrl+D Close")
 
     def test_commands_completion_and_recall(self):
-        with chat_stub("Visible reply") as (port, requests), self.terminal(port):
+        with chat_stub("Visible reply") as (port, requests), self.terminal(port) as directory:
             os.write(self.tty, b"/")
             self.expect("View or change reply instructions")
             self.expect("Toggle reasoning for this chat")
@@ -207,7 +207,13 @@ class TerminalTest(unittest.TestCase):
             os.write(self.tty, b"\n")
             self.expect("System prompt ›")
             self.enter(b"Be brief.", "System prompt: Be brief.")
+            os.write(self.tty, b"/system-prompt\n")
+            self.expect("System prompt ›")
+            self.expect("Be brief.")
+            self.enter(b" Use bullets.", "System prompt: Be brief. Use bullets.")
             self.enter(b"/system-prompt --clear", "System prompt: (none)")
+            self.assertEqual(json.loads((directory / "profiles.json").read_text())
+                             ["profiles"]["Stub"]["system_prompt"], "")
             os.write(self.tty, b"/rea")
             self.expect("Toggle reasoning for this chat")
             self.expect("\x1b[?25h")

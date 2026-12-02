@@ -197,9 +197,9 @@ class PanelTest(unittest.TestCase):
     def test_hotkey_and_session_reset(self):
         with self.session() as requests:
             self.open_primary()
-            self.type_line("/system-prompt Temporary")
+            self.type_line("/system-prompt Use bullets.")
             self.type_line("Hello")
-            system = {"role": "system", "content": "Temporary"}
+            system = {"role": "system", "content": "Use bullets."}
             user = {"role": "user", "content": "Hello"}
             self.assert_request(requests, [system, user])
             self.type_line("Follow-up")
@@ -209,8 +209,7 @@ class PanelTest(unittest.TestCase):
             self.closed()
             self.open_primary()
             self.type_line("Fresh")
-            self.assert_request(requests, [{"role": "system", "content": "Be brief."},
-                                           {"role": "user", "content": "Fresh"}])
+            self.assert_request(requests, [system, {"role": "user", "content": "Fresh"}])
 
     def type_line(self, text):
         self.run_command("wtype", "-s", "200", "-d", "15", text, "-k", "Return")
@@ -219,9 +218,9 @@ class PanelTest(unittest.TestCase):
         with self.session() as requests:
             self.open_primary()
             self.run_command("wtype", "-s", "200", "/sys", "-s", "200", "-k", "Return",
-                             "-s", "200", "Selected from the menu", "-k", "Return")
+                             "-s", "200", " Use bullets.", "-k", "Return")
             self.type_line("Hello")
-            self.assert_request(requests, [{"role": "system", "content": "Selected from the menu"},
+            self.assert_request(requests, [{"role": "system", "content": "Be brief. Use bullets."},
                                            {"role": "user", "content": "Hello"}])
 
     def test_reasoning_toggle(self):

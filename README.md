@@ -76,9 +76,9 @@ Type `/` at the start of the prompt to open the command dropdown. Keep typing to
 filter, use Up/Down to highlight, and press Enter to run the selected command.
 Use Tab instead to insert it without running it. Escape dismisses the dropdown.
 
-- `/system-prompt Be brief. Use short bullet points.` changes reply instructions.
-- `/system-prompt` opens an input for new instructions. Submit it blank to see the current instructions.
-- `/system-prompt --clear` removes them.
+- `/system-prompt Be brief. Use short bullet points.` saves reply instructions to the current profile.
+- `/system-prompt` opens the current instructions for editing. Press Ctrl+C to cancel.
+- `/system-prompt --clear` removes the saved instructions.
 - `/reasoning` toggles reasoning; `/reasoning on` and `/reasoning off` set it explicitly.
 - `/connect` opens a profile dropdown. Type to filter, use Up/Down to highlight,
   and press Enter to select. `/connect SAIA` switches directly to SAIA if saved.
@@ -91,10 +91,9 @@ Use Tab instead to insert it without running it. Escape dismisses the dropdown.
 Profile and model changes persist and start a fresh chat. Cancelling leaves the
 chat and settings unchanged.
 
-Commands are handled locally, not sent as user messages. Instructions are sent
-as a system message on each subsequent request. `/system-prompt` changes only
-the current session; use `/connect --edit` to set a persistent default.
-They guide the model, not guarantee its behavior.
+Commands are handled locally, not sent as user messages. Saved instructions are
+sent as a system message on each subsequent request. They guide the model but
+don't guarantee its behavior.
 
 `/reasoning check` looks up model support in OpenRouter's public catalog
 without sending your model ID, chat, or API key. Some providers need an
