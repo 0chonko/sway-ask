@@ -78,7 +78,7 @@ starting it again.
 
 ## Record the demos
 
-With the local UI test dependencies, `swaybg`, and FFmpeg installed, run from
+With the local UI test dependencies, `swaybg`, Waybar, and FFmpeg installed, run from
 the repo root:
 
 ```bash
@@ -86,5 +86,10 @@ python3 -m tests.sway.record_demo
 ```
 
 The recorder uses the same headless Sway fixture, fake profiles, and local
-stub. It overwrites `docs/demo.gif`, `docs/reasoning.gif`, and `docs/profiles.gif`
+stub. It overwrites `docs/sway-desktop.gif`, `docs/reasoning-mode.gif`, and `docs/profile-switching.gif`
 without using real credentials or capturing your desktop.
+
+The first demo records the full Sway output; the feature demos frame the chat
+panel and the surrounding wallpaper. The floating bar is inspired by
+[Catppuccin Waybar](https://github.com/catppuccin/waybar), and the wallpaper
+source is in [`tests/sway/demo-wallpaper.svg`](../tests/sway/demo-wallpaper.svg).
